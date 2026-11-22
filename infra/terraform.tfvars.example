@@ -2,7 +2,7 @@
 # Sizing below was verified against the live production setup (2026-11-05).
 
 aws_region = "us-east-2"
-domain     = "api.knotorious.us"
+domain     = "api.knotoriousai.online"
 
 # EC2 (current: t3.large with a single ~1TB disk; here split as 80GB root +
 # a dedicated data volume so the 479GB JSON file never touches the root disk)

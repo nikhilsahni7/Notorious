@@ -11,7 +11,7 @@ variable "project" {
 variable "domain" {
   description = "Public hostname served by nginx on the EC2 instance."
   type        = string
-  default     = "api.knotorious.us"
+  default     = "api.knotoriousai.online"
 }
 
 # --- EC2 ---

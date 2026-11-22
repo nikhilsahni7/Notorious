@@ -11,7 +11,7 @@ S3 (zip 110GB + CSV 17GB) ──S3→S3 copy──▶ S3 ──▶ EC2 /data (un
 EC2 Postgres ──SSH dump pipe (EC2→EC2)──▶ EC2 Postgres
                                           EC2 systemd: notorious-ingest      → people-dev-0001        (1,782,434,387 docs)
                                           EC2 systemd: notorious-ingest-csv  → people-delhi-ncr-0001  (98,090,524 docs)
-api.knotorious.us DNS A record ── flipped LAST, after health checks pass
+api.knotoriousai.online DNS A record ── flipped LAST, after health checks pass
 ```
 
 - Your laptop orchestrates only the short steps (Terraform, S3 copy). All
@@ -49,7 +49,7 @@ api.knotorious.us DNS A record ── flipped LAST, after health checks pass
 ### 1. Prepare (15 min)
 
 1. Create the new AWS account; create access keys for both profiles.
-2. A day ahead, set the `api.knotorious.us` A-record TTL to **60** at the
+2. A day ahead, set the `api.knotoriousai.online` A-record TTL to **60** at the
    registrar and note the current IP (= rollback target).
 3. Edit `migrate.env` for this rotation:
    - `OLD_PROFILE` / `NEW_PROFILE`
@@ -104,9 +104,9 @@ Targets: `people-dev-0001` = 1,782,434,387 · `people-delhi-ncr-0001` = 98,090,5
 It refuses unless both ingestions completed and doc counts match exactly.
 It updates GitHub secrets from Terraform outputs, runs the deploy workflow,
 health-checks the API on the new IP, copies the TLS certificates, then
-**pauses**: go to your registrar, point the `api.knotorious.us` A record to
+**pauses**: go to your registrar, point the `api.knotoriousai.online` A record to
 the printed Elastic IP, press Enter. It waits for DNS, installs SSL, and
-prints `CUTOVER COMPLETE` when `https://api.knotorious.us/health` answers.
+prints `CUTOVER COMPLETE` when `https://api.knotoriousai.online/health` answers.
 
 Verify manually: log in (should still work), run a normal search and a
 Delhi-NCR search, open the admin panel.
