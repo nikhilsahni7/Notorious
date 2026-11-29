@@ -1255,14 +1255,14 @@ export default function ChatPage() {
             <div
               role="dialog"
               aria-modal="true"
-              aria-label="Broadcast to all users"
+              aria-label="Broadcast to active users"
               onClick={(e) => e.stopPropagation()}
               className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-700 bg-gray-900 shadow-2xl"
             >
               <div className="p-4 border-b border-gray-700 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Megaphone size={18} className="text-purple-400" />
-                  <h3 className="font-semibold">Broadcast to All Users</h3>
+                  <h3 className="font-semibold">Broadcast to Active Users</h3>
                 </div>
                 <button
                   onClick={() => setShowBroadcast(false)}
@@ -1276,7 +1276,7 @@ export default function ChatPage() {
 
               <div className="p-4">
                 <p className="text-xs text-gray-400 mb-3">
-                  The announcement will reach everyone except the users you exclude.
+                  The announcement will reach active users except those you exclude.
                 </p>
                 <textarea
                   value={broadcastContent}

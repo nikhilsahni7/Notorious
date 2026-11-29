@@ -211,6 +211,7 @@ func (r *ChatRepository) GetUnreadCount(ctx context.Context, userID uuid.UUID) (
 		SELECT COUNT(*)
 		FROM chat_broadcasts b
 		WHERE b.sender_id != $1
+		AND EXISTS (SELECT 1 FROM users WHERE id = $1 AND is_active = true)
 		AND NOT EXISTS (
 			SELECT 1 FROM chat_broadcast_exclusions be
 			WHERE be.broadcast_id = b.id AND be.user_id = $1
@@ -285,28 +286,50 @@ func (r *ChatRepository) GetConversationByUsers(ctx context.Context, userA, user
 	return &conv, nil
 }
 
-// SaveBroadcast persists an admin broadcast message.
+// SaveBroadcast persists an announcement and snapshots ineligible recipients.
 func (r *ChatRepository) SaveBroadcast(ctx context.Context, senderID uuid.UUID, content string, excludedUserIDs []uuid.UUID) (*models.ChatBroadcast, error) {
+	broadcast, _, err := r.SaveBroadcastWithExclusions(ctx, senderID, content, excludedUserIDs)
+	return broadcast, err
+}
+
+// SaveBroadcastWithExclusions returns the saved exclusions for real-time delivery.
+func (r *ChatRepository) SaveBroadcastWithExclusions(ctx context.Context, senderID uuid.UUID, content string, excludedUserIDs []uuid.UUID) (*models.ChatBroadcast, map[uuid.UUID]struct{}, error) {
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to begin broadcast: %w", err)
+		return nil, nil, fmt.Errorf("failed to begin broadcast: %w", err)
 	}
 	defer tx.Rollback(ctx)
 	var bc models.ChatBroadcast
 	err = tx.QueryRow(ctx, `INSERT INTO chat_broadcasts (sender_id, content) VALUES ($1, $2) RETURNING id, sender_id, content, sent_at`, senderID, content).Scan(&bc.ID, &bc.SenderID, &bc.Content, &bc.SentAt)
 	if err != nil {
-		return nil, fmt.Errorf("failed to save broadcast: %w", err)
+		return nil, nil, fmt.Errorf("failed to save broadcast: %w", err)
 	}
-	if len(excludedUserIDs) > 0 {
-		_, err = tx.Exec(ctx, `INSERT INTO chat_broadcast_exclusions (broadcast_id, user_id) SELECT $1, id FROM users WHERE id = ANY($2::uuid[]) ON CONFLICT DO NOTHING`, bc.ID, excludedUserIDs)
-		if err != nil {
-			return nil, fmt.Errorf("failed to save broadcast exclusions: %w", err)
+	rows, err := tx.Query(ctx, `
+		INSERT INTO chat_broadcast_exclusions (broadcast_id, user_id)
+		SELECT $1, id FROM users WHERE is_active = false OR id = ANY($2::uuid[])
+		ON CONFLICT DO NOTHING RETURNING user_id
+	`, bc.ID, excludedUserIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to save broadcast exclusions: %w", err)
+	}
+	excluded := make(map[uuid.UUID]struct{})
+	for rows.Next() {
+		var id uuid.UUID
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, nil, fmt.Errorf("failed to read broadcast exclusions: %w", err)
 		}
+		excluded[id] = struct{}{}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read broadcast exclusions: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("failed to commit broadcast: %w", err)
+		return nil, nil, fmt.Errorf("failed to commit broadcast: %w", err)
 	}
-	return &bc, nil
+	return &bc, excluded, nil
 }
 
 // GetBroadcasts returns broadcasts with read status for a specific user.
@@ -319,7 +342,8 @@ func (r *ChatRepository) GetBroadcasts(ctx context.Context, userID uuid.UUID, li
 		FROM chat_broadcasts b
 		JOIN users u ON u.id = b.sender_id
 		LEFT JOIN chat_broadcast_reads br ON br.broadcast_id = b.id AND br.user_id = $1
-		WHERE NOT EXISTS (SELECT 1 FROM chat_broadcast_exclusions be WHERE be.broadcast_id = b.id AND be.user_id = $1)
+		WHERE EXISTS (SELECT 1 FROM users WHERE id = $1 AND is_active = true)
+		AND NOT EXISTS (SELECT 1 FROM chat_broadcast_exclusions be WHERE be.broadcast_id = b.id AND be.user_id = $1)
 		ORDER BY b.sent_at DESC
 		LIMIT $2
 	`

@@ -314,7 +314,7 @@ func (c *Client) handleBroadcast(payload json.RawMessage) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	broadcast, err := c.hub.chatRepo.SaveBroadcast(ctx, c.userID, msg.Content, msg.ExcludedUserIDs)
+	broadcast, excluded, err := c.hub.chatRepo.SaveBroadcastWithExclusions(ctx, c.userID, msg.Content, msg.ExcludedUserIDs)
 	if err != nil {
 		log.Printf("[Client] Failed to save broadcast: %v", err)
 		c.sendError("failed to save broadcast", "SERVER_ERROR")
@@ -333,11 +333,7 @@ func (c *Client) handleBroadcast(payload json.RawMessage) {
 		},
 	}
 	notifPayload, _ := json.Marshal(notification)
-	excluded := make(map[uuid.UUID]struct{}, len(msg.ExcludedUserIDs)+1)
 	excluded[c.userID] = struct{}{}
-	for _, id := range msg.ExcludedUserIDs {
-		excluded[id] = struct{}{}
-	}
 	c.hub.BroadcastExcept(&models.WSEnvelope{
 		Type:    models.WSTypeBroadcast,
 		Payload: notifPayload,
