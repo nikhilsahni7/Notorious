@@ -1,0 +1,43 @@
+# Isolated local test stack. The UPI ID is intentionally nonfunctional.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: shakil_test
+      POSTGRES_USER: shakil_test
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.test}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - test-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shakil_test -d shakil_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  bot:
+    build: .
+    network_mode: host
+    env_file: .env.test
+    environment:
+      BOT_MODE: polling
+      BOT_TOKEN: ${BOT_TOKEN:?Set a test bot token in .env.test}
+      LOCAL_TEST_USER_IDS: ${LOCAL_TEST_USER_IDS:?Set the allowed test user IDs in .env.test}
+      DATABASE_URL: postgres://shakil_test:${POSTGRES_PASSWORD}@127.0.0.1:55432/shakil_test?sslmode=disable
+      SEARCH_API_URL: http://127.0.0.1:8081/internal/telegram/search
+      WEB_ADMIN_ORIGIN: http://localhost:3002
+      WEB_ADMIN_RESULT_RETENTION_DAYS: "7"
+      PAYMENT_TEST_MODE: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+  admin:
+    build: ../telegram-admin
+    image: notorious-admin-local:latest
+    network_mode: host
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 127.0.0.1
+      PORT: "3002"
+volumes:
+  test-db:

@@ -122,6 +122,43 @@ func (a *app) queueSearchDelivery(ctx context.Context, uid, updateID int64, stat
 		if _, e = tx.Exec(ctx, `INSERT INTO search_reports(update_id,telegram_id,encrypted_result,expires_at) SELECT update_id,telegram_id,$3,(((created_at AT TIME ZONE 'Asia/Kolkata')::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata') FROM search_requests WHERE update_id=$1 AND telegram_id=$2 ON CONFLICT(update_id) DO NOTHING`, updateID, uid, report); e != nil {
 			return false, e
 		}
+		if days := webAdminRetentionDays(); days > 0 {
+			presented := result
+			presented.Hits.Hits = append(presented.Hits.Hits[:0:0], result.Hits.Hits...)
+			for i := range presented.Hits.Hits {
+				d := &presented.Hits.Hits[i].Source
+				d.Mobile = cleanResultField(d.Mobile)
+				d.Name = cleanResultField(d.Name)
+				d.Fname = cleanResultField(d.Fname)
+				d.Address = cleanResultField(d.Address)
+				d.AltAddress = cleanResultField(d.AltAddress)
+				d.Alt = cleanResultField(d.Alt)
+				d.ID = cleanResultField(d.ID)
+				d.Email = cleanResultField(d.Email)
+				d.OID = ""
+				d.YearOfRegistration = 0
+			}
+			archiveData, e := json.Marshal(presented)
+			if e != nil {
+				return false, e
+			}
+			archive, e := a.encryptDelivery(uid, updateID, []string{string(archiveData)})
+			if e != nil {
+				return false, e
+			}
+			if _, e = tx.Exec(ctx, `SAVEPOINT admin_archive`); e != nil {
+				return false, e
+			}
+			if _, e = tx.Exec(ctx, `INSERT INTO web_admin_results(update_id,telegram_id,encrypted_result,expires_at) VALUES($1,$2,$3,clock_timestamp()+($4*interval '1 day')) ON CONFLICT(update_id) DO NOTHING`, updateID, uid, archive, days); e != nil {
+				if _, e = tx.Exec(ctx, `ROLLBACK TO SAVEPOINT admin_archive`); e != nil {
+					return false, e
+				}
+				log.Print("admin result archive unavailable")
+			}
+			if _, e = tx.Exec(ctx, `RELEASE SAVEPOINT admin_archive`); e != nil {
+				return false, e
+			}
+		}
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM search_reports WHERE expires_at<now()`); err != nil {
 		return false, err

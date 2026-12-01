@@ -1,4 +1,5 @@
 .env
+.env.test
 
 # Local UPI QR and deployment mount
 upi-qr.png

@@ -1,0 +1,32 @@
+# Use a separate TEST bot token. Never poll with the production bot token.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: shakil
+      POSTGRES_USER: shakil
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - web-admin-dev-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shakil -d shakil"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  bot:
+    build: .
+    network_mode: host
+    env_file: .env
+    environment:
+      BOT_MODE: polling
+      DATABASE_URL: postgres://shakil:${POSTGRES_PASSWORD}@127.0.0.1:55432/shakil
+      SEARCH_API_URL: http://127.0.0.1:8081/internal/telegram/search
+      WEB_ADMIN_ORIGIN: http://localhost:3002
+      WEB_ADMIN_RESULT_RETENTION_DAYS: "7"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  web-admin-dev-db:

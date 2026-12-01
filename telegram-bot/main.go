@@ -18,6 +18,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/mail"
 	"os"
@@ -51,14 +52,20 @@ type update struct {
 		} `json:"message"`
 	} `json:"callback_query"`
 	Message *struct {
-		Text string `json:"text"`
+		Text    string `json:"text"`
+		Contact *struct {
+			Phone  string `json:"phone_number"`
+			UserID int64  `json:"user_id"`
+		} `json:"contact"`
 		Chat struct {
 			ID   int64  `json:"id"`
 			Type string `json:"type"`
 		} `json:"chat"`
 		From struct {
-			ID       int64  `json:"id"`
-			Username string `json:"username"`
+			ID        int64  `json:"id"`
+			Username  string `json:"username"`
+			FirstName string `json:"first_name"`
+			LastName  string `json:"last_name"`
 		} `json:"from"`
 	} `json:"message"`
 }
@@ -164,6 +171,25 @@ func main() {
 	a := &app{db: db, token: token, webhookSecret: secret, searchSecret: apiSecret, searchURL: url, admins: admins, historyKey: historyKey, client: &http.Client{Timeout: 15 * time.Second}, recoveryWake: make(chan struct{}, 1)}
 	go a.recoveryLoop()
 	a.wakeRecovery()
+	if os.Getenv("WEB_ADMIN_ORIGIN") != "" {
+		panel, e := newWebAdmin(a)
+		if e != nil {
+			log.Print("web admin disabled: invalid origin configuration")
+		} else {
+			listener, e := net.Listen("tcp", "127.0.0.1:8092")
+			if e != nil {
+				log.Print("web admin disabled: private listener unavailable")
+			} else {
+				server := &http.Server{Handler: http.HandlerFunc(panel.handler), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+				go func() {
+					if e := server.Serve(listener); e != nil && e != http.ErrServerClosed {
+						log.Print("web admin listener stopped")
+					}
+				}()
+				go a.cleanWebAdminResults()
+			}
+		}
+	}
 	if os.Getenv("BOT_MODE") == "polling" {
 		log.Fatal(a.poll())
 	}
@@ -232,7 +258,7 @@ func (a *app) send(ctx context.Context, chat int64, msg string) error {
 func (a *app) sendMessage(ctx context.Context, chat int64, msg string, menu bool) error {
 	payload := map[string]interface{}{"chat_id": chat, "text": premiumHTML(msg), "parse_mode": "HTML", "protect_content": true}
 	if menu {
-		payload["reply_markup"] = map[string]interface{}{"keyboard": [][]map[string]string{{{"text": "Search phone"}, {"text": "Search email"}}, {{"text": "Search document number"}, {"text": "My account"}}, {{"text": "Plans"}, {"text": "Payment status"}}, {{"text": "History"}, {"text": "Help"}, {"text": "Support"}}}, "resize_keyboard": true}
+		payload["reply_markup"] = map[string]interface{}{"keyboard": [][]map[string]string{{{"text": "Search phone"}, {"text": "Search email"}}, {{"text": "Search document number"}, {"text": "My account"}}, {{"text": "Plans"}, {"text": "Payment status"}}, {{"text": "History"}, {"text": "Contact details"}}, {{"text": "Help"}, {"text": "Support"}}}, "resize_keyboard": true}
 	}
 	return a.sendPayload(ctx, payload)
 }
@@ -278,8 +304,15 @@ func (a *app) sendPayload(ctx context.Context, payload map[string]interface{}) e
 func (a *app) handle(ctx context.Context, u update) error {
 	m := u.Message
 	uid := m.From.ID
-	_, err := a.db.Exec(ctx, `INSERT INTO bot_users (telegram_id,username) VALUES ($1,$2) ON CONFLICT (telegram_id) DO UPDATE SET username=EXCLUDED.username`, uid, m.From.Username)
+	_, err := a.db.Exec(ctx, `INSERT INTO bot_users (telegram_id,username,first_name,last_name) VALUES ($1,$2,$3,$4) ON CONFLICT (telegram_id) DO UPDATE SET username=EXCLUDED.username,first_name=EXCLUDED.first_name,last_name=EXCLUDED.last_name`, uid, m.From.Username, m.From.FirstName, m.From.LastName)
 	if err != nil {
+		return err
+	}
+	contactPhone, contactUser := "", int64(0)
+	if m.Contact != nil {
+		contactPhone, contactUser = m.Contact.Phone, m.Contact.UserID
+	}
+	if handled, err := a.handleProfile(ctx, uid, m.Text, contactPhone, contactUser); handled || err != nil {
 		return err
 	}
 	parts := strings.Fields(m.Text)
@@ -377,7 +410,7 @@ func (a *app) handle(ctx context.Context, u update) error {
 		}
 		return a.submitPayment(ctx, uid, parts)
 	case "/cancel":
-		if _, err := a.db.Exec(ctx, `UPDATE bot_users SET pending_payment=false,pending_search='',pending_ref_order=NULL,pending_ref_value=NULL WHERE telegram_id=$1`, uid); err != nil {
+		if _, err := a.db.Exec(ctx, `UPDATE bot_users SET pending_payment=false,pending_search='',pending_ref_order=NULL,pending_ref_value=NULL,pending_profile='' WHERE telegram_id=$1`, uid); err != nil {
 			return err
 		}
 		return a.sendMessage(ctx, uid, "Cancelled\n\nChoose an option below to continue.", true)
@@ -874,9 +907,21 @@ func (a *app) configure(ctx context.Context, updateID, actor int64, cmd string, 
 // must be removed explicitly before Telegram will deliver getUpdates responses.
 func (a *app) poll() error {
 	client := &http.Client{Timeout: 35 * time.Second}
+	// Optional local test allowlist prevents other users receiving test plans.
+	var localUsers map[int64]bool
+	if value := strings.TrimSpace(os.Getenv("LOCAL_TEST_USER_IDS")); value != "" {
+		localUsers = make(map[int64]bool)
+		for _, s := range strings.Split(value, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+			if err != nil || id <= 0 {
+				return errors.New("invalid LOCAL_TEST_USER_IDS")
+			}
+			localUsers[id] = true
+		}
+	}
 	var offset int64
 	for {
-		payload, _ := json.Marshal(map[string]interface{}{"offset": offset, "timeout": 20, "allowed_updates": []string{"message"}})
+		payload, _ := json.Marshal(map[string]interface{}{"offset": offset, "timeout": 20, "allowed_updates": []string{"message", "callback_query"}})
 		req, err := http.NewRequest("POST", "https://api.telegram.org/bot"+a.token+"/getUpdates", bytes.NewReader(payload))
 		if err != nil {
 			return errors.New("invalid telegram request")
@@ -900,6 +945,18 @@ func (a *app) poll() error {
 			continue
 		}
 		for _, u := range data.Result {
+			if localUsers != nil {
+				var sender int64
+				if u.Message != nil {
+					sender = u.Message.From.ID
+				} else if u.CallbackQuery != nil {
+					sender = u.CallbackQuery.From.ID
+				}
+				if !localUsers[sender] {
+					offset = u.ID + 1
+					continue
+				}
+			}
 			if q := u.CallbackQuery; q != nil {
 				if q.Message != nil && q.Message.Chat.Type == "private" && q.Message.Chat.ID == q.From.ID && a.allow(q.From.ID) {
 					ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

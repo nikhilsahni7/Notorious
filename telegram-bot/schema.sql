@@ -35,6 +35,15 @@ ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS pending_search TEXT NOT NULL DEFA
 ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS pending_payment BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS pending_ref_order BIGINT;
 ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS pending_ref_value TEXT;
+ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS first_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS last_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS contact_phone BYTEA;
+ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS contact_email BYTEA;
+ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS contact_phone_hash BYTEA;
+ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS contact_email_hash BYTEA;
+ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS pending_profile TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS bot_users_contact_phone_idx ON bot_users(contact_phone_hash);
+CREATE INDEX IF NOT EXISTS bot_users_contact_email_idx ON bot_users(contact_email_hash);
 
 ALTER TABLE bot_users ALTER COLUMN daily_limit SET DEFAULT 0;
 ALTER TABLE bot_users ALTER COLUMN plan_name SET DEFAULT 'Unassigned';
@@ -117,6 +126,27 @@ CREATE INDEX IF NOT EXISTS payment_orders_review_idx ON payment_orders (status, 
 CREATE INDEX IF NOT EXISTS payment_orders_user_idx ON payment_orders (user_id, created_at DESC);
 ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS is_test BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS review_started_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS web_admin_challenges (
+ id TEXT PRIMARY KEY, admin_id BIGINT NOT NULL, code_hash BYTEA NOT NULL,
+ attempts INT NOT NULL DEFAULT 0, expires_at TIMESTAMPTZ NOT NULL, used_at TIMESTAMPTZ,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS web_admin_challenges_admin_idx ON web_admin_challenges(admin_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS web_admin_sessions (
+ token_hash BYTEA PRIMARY KEY, admin_id BIGINT NOT NULL, csrf_hash BYTEA NOT NULL,
+ expires_at TIMESTAMPTZ NOT NULL, revoked_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS web_admin_audit (
+ id BIGSERIAL PRIMARY KEY, admin_id BIGINT NOT NULL, action TEXT NOT NULL,
+ target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS web_admin_audit_time_idx ON web_admin_audit(created_at DESC,id DESC);
+CREATE TABLE IF NOT EXISTS web_admin_results (
+ update_id BIGINT PRIMARY KEY REFERENCES search_requests(update_id),
+ telegram_id BIGINT NOT NULL REFERENCES bot_users(telegram_id),
+ encrypted_result BYTEA NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS web_admin_results_expiry_idx ON web_admin_results(expires_at);
 
 -- All bot searches now use the same fixed coverage.
 ALTER TABLE bot_users ALTER COLUMN region SET DEFAULT 'pan-india';
