@@ -8,7 +8,7 @@ import { Captcha } from "@/components/ui/captcha";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/contexts/AuthContext";
-import { MapPin } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -103,9 +103,12 @@ function LoginContent() {
         </span>
       </div>
       <main className="login-layout">
-        <div className="login-notice">
-          <div className="login-notice-title"><MapPin size={16} /> System notice</div>
-          <p>50% of Rajasthan and Maharashtra data has been uploaded.</p>
+        <div className="login-notice" role="alert" style={{ borderColor: "rgba(255,214,107,.65)", boxShadow: "0 0 28px rgba(255,180,60,.28)" }}>
+          <div className="login-notice-title"><AlertTriangle size={16} /> Maintenance notice</div>
+          <p style={{ fontWeight: 800 }}>
+            Live Location feature is under maintenance and will reopen on <span style={{ color: "#ffd66b" }}>Dec 2, 10 PM</span>.
+          </p>
+          <p style={{ fontWeight: 700, marginTop: 8 }}>Please support us — sorry for any inconvenience!</p>
         </div>
         <section className="login-panel" aria-labelledby="login-title">
           <div className="mb-6 flex justify-center"><KnotoriousMark size={52} /></div>
