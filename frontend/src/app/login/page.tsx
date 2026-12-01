@@ -21,6 +21,7 @@ function LoginContent() {
   const [loading, setLoading] = useState(false);
   const [captchaValid, setCaptchaValid] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [showMaintenance, setShowMaintenance] = useState(true);
   const { login } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -90,6 +91,50 @@ function LoginContent() {
 
   return (
     <div className="login-page">
+      {showMaintenance && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="maintenance-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "rgba(4,8,24,.72)", backdropFilter: "blur(6px)" }}
+          onClick={() => setShowMaintenance(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl p-6 sm:p-8 text-center"
+            style={{
+              background: "linear-gradient(160deg, #141b3d 0%, #0a0f2b 100%)",
+              border: "1px solid rgba(255,214,107,.55)",
+              boxShadow: "0 0 60px rgba(255,180,60,.25), 0 24px 80px rgba(0,0,0,.6)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full"
+              style={{ background: "rgba(255,180,60,.14)", border: "1px solid rgba(255,214,107,.5)" }}
+            >
+              <AlertTriangle size={28} color="#ffd66b" />
+            </div>
+            <h2 id="maintenance-title" className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
+              Live Location Under Maintenance
+            </h2>
+            <p className="mt-3 text-sm sm:text-base font-bold leading-relaxed text-slate-200">
+              We&apos;re improving the live location feature. It will reopen on{" "}
+              <span style={{ color: "#ffd66b" }}>Dec 2, 10 PM</span>.
+            </p>
+            <p className="mt-2 text-sm font-semibold text-slate-400">
+              Please support us — sorry for any inconvenience!
+            </p>
+            <Button
+              onClick={() => setShowMaintenance(false)}
+              className="mt-6 w-full font-bold"
+              style={{ background: "linear-gradient(90deg,#0ea5e9,#7c3aed)", color: "#fff" }}
+            >
+              Got it, take me to login
+            </Button>
+          </div>
+        </div>
+      )}
       <div className="login-art" aria-hidden="true">
         <span className="login-scout">
           <svg className="scout-orbit" viewBox="0 0 180 64" focusable="false">
@@ -103,12 +148,9 @@ function LoginContent() {
         </span>
       </div>
       <main className="login-layout">
-        <div className="login-notice" role="alert" style={{ borderColor: "rgba(255,214,107,.65)", boxShadow: "0 0 28px rgba(255,180,60,.28)" }}>
+        <div className="login-notice" role="note" style={{ borderColor: "rgba(255,214,107,.45)" }}>
           <div className="login-notice-title"><AlertTriangle size={16} /> Maintenance notice</div>
-          <p style={{ fontWeight: 800 }}>
-            Live Location feature is under maintenance and will reopen on <span style={{ color: "#ffd66b" }}>Dec 2, 10 PM</span>.
-          </p>
-          <p style={{ fontWeight: 700, marginTop: 8 }}>Please support us — sorry for any inconvenience!</p>
+          <p style={{ fontWeight: 700 }}>Live Location returns <span style={{ color: "#ffd66b" }}>Dec 2, 10 PM</span>.</p>
         </div>
         <section className="login-panel" aria-labelledby="login-title">
           <div className="mb-6 flex justify-center"><KnotoriousMark size={52} /></div>
