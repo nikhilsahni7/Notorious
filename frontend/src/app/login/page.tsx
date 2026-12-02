@@ -2,7 +2,6 @@
 "use client";
 
 import "./scout.css";
-import { LoginMaintenance, LOGIN_MAINTENANCE_ENABLED } from "@/components/maintenance/LoginMaintenance";
 import { KnotoriousMark } from "@/components/KnotoriousBrand";
 import { Button } from "@/components/ui/button";
 import { Captcha } from "@/components/ui/captcha";
@@ -261,8 +260,6 @@ function LoginContent() {
 
 // Default export with Suspense boundary for useSearchParams
 export default function LoginPage() {
-  if (LOGIN_MAINTENANCE_ENABLED) return <LoginMaintenance />;
-
   return (
     <Suspense
       fallback={

@@ -1,6 +1,5 @@
 "use client";
 
-import { LoginMaintenance, LOGIN_MAINTENANCE_ENABLED } from "@/components/maintenance/LoginMaintenance";
 import { KnotoriousBrand } from "@/components/KnotoriousBrand";
 import { Button } from "@/components/ui/button";
 import { Captcha } from "@/components/ui/captcha";
@@ -52,8 +51,6 @@ export default function AdminLogin() {
       setLoading(false);
     }
   };
-
-  if (LOGIN_MAINTENANCE_ENABLED) return <LoginMaintenance />;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#1a0f2e] via-[#2D1B4E] to-[#1a0f2e] flex items-center justify-center p-4">
