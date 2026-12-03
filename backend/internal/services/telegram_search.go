@@ -15,15 +15,51 @@ import (
 	"github.com/opensearch-project/opensearch-go/v3/opensearchapi"
 )
 
+const (
+	maxTelegramResults = 5
+	maxDirectScan      = 20
+	maxExpansionHits   = 20
+	maxExpansionTerms  = 20
+)
+
 var (
 	ErrTelegramSearchUpstream       = errors.New("upstream search failed")
 	ErrTelegramSearchIncomplete     = errors.New("search returned incomplete results")
 	ErrTelegramSearchTooManyMatches = errors.New("too many direct matches")
 	ErrTelegramSearchInvalidRecord  = errors.New("invalid search record")
+	telegramValidPhone              = regexp.MustCompile(`^[0-9]{10,15}$`)
 )
 
+// decodeTelegramSearchResponse decodes up to maxHits valid documents, skipping
+// individual malformed hits instead of failing the entire result set.
+func decodeTelegramSearchResponse(resp *opensearchapi.SearchResp, maxHits int, partial bool) (*SearchResponse, int) {
+	result := &SearchResponse{
+		Partial: partial,
+		Took:    resp.Took,
+	}
+	for _, hit := range resp.Hits.Hits {
+		if len(result.Hits.Hits) >= maxHits {
+			break
+		}
+		var doc Document
+		if err := json.Unmarshal(hit.Source, &doc); err != nil {
+			continue
+		}
+		result.Hits.Hits = append(result.Hits.Hits, struct {
+			Source Document `json:"_source"`
+			Score  float64  `json:"_score"`
+		}{
+			Source: doc,
+			Score:  float64(hit.Score),
+		})
+	}
+	result.Hits.Total.Value = len(result.Hits.Hits)
+	return result, len(result.Hits.Hits)
+}
+
 // TelegramSearch expands through document IDs and one bounded alternate-phone
-// hop. It never follows names or addresses and reports truncated scans.
+// hop when direct matches are fewer than 5. High-match queries short-circuit,
+// and failed expansions fall back to direct matches when available.
 func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, region string) (*SearchResponse, error) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	var query map[string]interface{}
@@ -39,13 +75,27 @@ func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, reg
 	default:
 		return nil, fmt.Errorf("invalid search type")
 	}
-	search := func(stage string, q map[string]interface{}, size int, source interface{}, track interface{}) (*opensearchapi.SearchResp, error) {
-		body, err := json.Marshal(map[string]interface{}{"query": addRegionFilter(q, region), "size": size, "_source": source, "track_total_hits": track, "timeout": "5s"})
+	search := func(stage string, stageTimeout time.Duration, osTimeout string, q map[string]interface{}, size int, source interface{}, track interface{}, constantScore bool) (*opensearchapi.SearchResp, error) {
+		queryBody := q
+		if constantScore {
+			queryBody = map[string]interface{}{
+				"constant_score": map[string]interface{}{
+					"filter": q,
+				},
+			}
+		}
+		body, err := json.Marshal(map[string]interface{}{"query": addRegionFilter(queryBody, region), "size": size, "_source": source, "track_total_hits": track, "timeout": osTimeout})
 		if err != nil {
 			return nil, err
 		}
+		callCtx := ctx
+		if stageTimeout > 0 {
+			var cancel context.CancelFunc
+			callCtx, cancel = context.WithTimeout(ctx, stageTimeout)
+			defer cancel()
+		}
 		started := time.Now()
-		resp, err := s.api.Search(ctx, &opensearchapi.SearchReq{Indices: s.cfg.OpenSearchIndices, Body: bytes.NewReader(body)})
+		resp, err := s.api.Search(callCtx, &opensearchapi.SearchReq{Indices: s.cfg.OpenSearchIndices, Body: bytes.NewReader(body)})
 		if err != nil {
 			log.Printf("telegram search stage=%s type=%s failed duration=%s", stage, kind, time.Since(started).Round(time.Millisecond))
 			return nil, ErrTelegramSearchUpstream
@@ -59,14 +109,21 @@ func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, reg
 		}
 		return resp, nil
 	}
-	const maxDirectMatches = 500
-	initial, err := search("direct", query, maxDirectMatches, []string{"id", "mobile", "alt"}, maxDirectMatches+1)
+	initial, err := search("direct", 0, "5s", query, maxDirectScan, true, maxDirectScan+1, true)
 	if err != nil {
 		return nil, err
 	}
 	// A bounded scan protects the cluster. Tell the caller if more direct
 	// matches exist, rather than claiming the resulting count is exhaustive.
 	partial := initial.Hits.Total.Value > len(initial.Hits.Hits) || initial.Hits.Total.Relation == "gte"
+	if len(initial.Hits.Hits) == 0 {
+		return &SearchResponse{Partial: partial}, nil
+	}
+	directResult, directCount := decodeTelegramSearchResponse(initial, maxTelegramResults, partial)
+	if directCount >= maxTelegramResults {
+		directResult.Partial = partial || initial.Hits.Total.Value > maxTelegramResults
+		return directResult, nil
+	}
 	ids := make(map[string]bool)
 	for _, hit := range initial.Hits.Hits {
 		var doc struct {
@@ -79,41 +136,65 @@ func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, reg
 			ids[strings.ToLower(doc.ID)] = true
 		}
 	}
-	if len(initial.Hits.Hits) == 0 {
-		return &SearchResponse{Partial: partial}, nil
-	}
 	values := make([]string, 0, len(ids))
 	for id := range ids {
 		values = append(values, id)
 	}
 	sort.Strings(values)
+	if len(values) > maxExpansionTerms {
+		values = values[:maxExpansionTerms]
+		partial = true
+	}
 	linked := initial
 	if len(values) > 0 {
-		linked, err = search("documents", map[string]interface{}{"terms": map[string]interface{}{"id": values}}, maxDirectMatches, []string{"id", "mobile", "alt"}, maxDirectMatches+1)
+		linked, err = search("documents", 3*time.Second, "3s", map[string]interface{}{"terms": map[string]interface{}{"id": values}}, maxExpansionHits, []string{"id", "mobile", "alt"}, maxExpansionHits+1, true)
 		if err != nil {
+			if directCount > 0 {
+				log.Printf("telegram search stage=documents type=%s fallback=direct", kind)
+				directResult.Partial = true
+				return directResult, nil
+			}
 			return nil, err
 		}
+		partial = partial || linked.Hits.Total.Value > len(linked.Hits.Hits) || linked.Hits.Total.Relation == "gte"
 	}
-	partial = partial || linked.Hits.Total.Value > len(linked.Hits.Hits) || linked.Hits.Total.Relation == "gte"
 	phones := make(map[string]bool)
-	validPhone := regexp.MustCompile(`^[0-9]{10,15}$`)
-	for _, hit := range append(initial.Hits.Hits, linked.Hits.Hits...) {
-		var doc struct {
-			Alt string `json:"alt"`
-		}
-		if json.Unmarshal(hit.Source, &doc) == nil && validPhone.MatchString(strings.TrimSpace(doc.Alt)) {
-			phones[strings.TrimSpace(doc.Alt)] = true
+	collectPhones := func(hits []opensearchapi.SearchHit) {
+		for _, hit := range hits {
+			var doc struct {
+				Alt string `json:"alt"`
+			}
+			if json.Unmarshal(hit.Source, &doc) == nil {
+				alt := strings.TrimSpace(doc.Alt)
+				if telegramValidPhone.MatchString(alt) {
+					phones[alt] = true
+				}
+			}
 		}
 	}
+	collectPhones(initial.Hits.Hits)
+	if linked != initial {
+		collectPhones(linked.Hits.Hits)
+	}
+	var numbers []string
 	if len(phones) > 0 {
-		numbers := make([]string, 0, len(phones))
+		numbers = make([]string, 0, len(phones))
 		for number := range phones {
 			numbers = append(numbers, number)
 		}
 		sort.Strings(numbers)
+		if len(numbers) > maxExpansionTerms {
+			numbers = numbers[:maxExpansionTerms]
+			partial = true
+		}
 		q := map[string]interface{}{"bool": map[string]interface{}{"should": []interface{}{map[string]interface{}{"terms": map[string]interface{}{"mobile": numbers}}, map[string]interface{}{"terms": map[string]interface{}{"alt": numbers}}}, "minimum_should_match": 1}}
-		alternate, e := search("alternates", q, maxDirectMatches, []string{"id"}, maxDirectMatches+1)
+		alternate, e := search("alternates", 3*time.Second, "3s", q, maxExpansionHits, []string{"id"}, maxExpansionHits+1, true)
 		if e != nil {
+			if directCount > 0 {
+				log.Printf("telegram search stage=alternates type=%s fallback=direct", kind)
+				directResult.Partial = true
+				return directResult, nil
+			}
 			return nil, e
 		}
 		partial = partial || alternate.Hits.Total.Value > len(alternate.Hits.Hits) || alternate.Hits.Total.Relation == "gte"
@@ -131,29 +212,33 @@ func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, reg
 		values = append(values, id)
 	}
 	sort.Strings(values)
+	if len(values) > maxExpansionTerms {
+		values = values[:maxExpansionTerms]
+		partial = true
+	}
 	should := []interface{}{query}
 	if len(values) > 0 {
 		should = append(should, map[string]interface{}{"terms": map[string]interface{}{"id": values}})
 	}
-	if len(phones) > 0 {
-		numbers := make([]string, 0, len(phones))
-		for number := range phones {
-			numbers = append(numbers, number)
-		}
-		sort.Strings(numbers)
+	if len(numbers) > 0 {
 		should = append(should, map[string]interface{}{"terms": map[string]interface{}{"mobile": numbers}}, map[string]interface{}{"terms": map[string]interface{}{"alt": numbers}})
 	}
-	expanded, err := search("results", map[string]interface{}{"bool": map[string]interface{}{"should": should, "minimum_should_match": 1}}, 5, true, false)
+	expanded, err := search("results", 4*time.Second, "4s", map[string]interface{}{"bool": map[string]interface{}{"should": should, "minimum_should_match": 1}}, maxTelegramResults, true, false, false)
 	if err != nil {
+		if directCount > 0 {
+			log.Printf("telegram search stage=results type=%s fallback=direct", kind)
+			directResult.Partial = true
+			return directResult, nil
+		}
 		return nil, err
 	}
-	result, err := s.convertToSearchResponse(expanded)
-	if err != nil {
+	result, count := decodeTelegramSearchResponse(expanded, maxTelegramResults, partial)
+	if count == 0 && len(expanded.Hits.Hits) > 0 {
+		if directCount > 0 {
+			directResult.Partial = true
+			return directResult, nil
+		}
 		return nil, ErrTelegramSearchInvalidRecord
 	}
-	// The final query deliberately does not count every match. The bot only
-	// needs to distinguish zero results from the records actually returned.
-	result.Hits.Total.Value = len(result.Hits.Hits)
-	result.Partial = partial
 	return result, nil
 }
