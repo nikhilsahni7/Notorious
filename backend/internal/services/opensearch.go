@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1032,6 +1033,69 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(mobileNumber string, size 
 		log.Printf("Using %d unique Master ID(s) for comprehensive search: %v", len(uniqueMasterIDs), uniqueMasterIDs)
 	}
 
+	// Alternate-number expansion (mirrors the telegram path's alternates hop):
+	// collect alt numbers from the initial hits and pull in any further
+	// records linked through them, merging discovered Master IDs into the
+	// pool. Same dedup-by-ID semantics; failures fall back to the direct
+	// hits rather than failing the search.
+	expandedPartial := false
+	altSet := make(map[string]bool)
+	for _, doc := range initialDocs {
+		if a := strings.TrimSpace(doc.Alt); a != "" {
+			altSet[strings.ToLower(a)] = true
+		}
+	}
+	if len(altSet) > 0 {
+		altNumbers := make([]string, 0, len(altSet))
+		for number := range altSet {
+			altNumbers = append(altNumbers, number)
+		}
+		sort.Strings(altNumbers)
+		if len(altNumbers) > 20 {
+			altNumbers = altNumbers[:20]
+			expandedPartial = true
+		}
+		altQuery := map[string]interface{}{
+			"bool": map[string]interface{}{
+				"should": []map[string]interface{}{
+					{"terms": map[string]interface{}{"mobile": altNumbers}},
+					{"terms": map[string]interface{}{"alt": altNumbers}},
+				},
+				"minimum_should_match": 1,
+			},
+		}
+		altQuery = addRegionFilter(altQuery, userRegion)
+		altBody, _ := json.Marshal(map[string]interface{}{
+			"query":            altQuery,
+			"size":             20,
+			"_source":          []string{"id", "mobile", "alt"},
+			"track_total_hits": 21,
+			"timeout":          "3s",
+		})
+		altCtx, altCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		altResp, altErr := s.api.Search(altCtx, &opensearchapi.SearchReq{
+			Indices: s.cfg.OpenSearchIndices,
+			Body:    bytes.NewReader(altBody),
+		})
+		altCancel()
+		if altErr != nil {
+			log.Printf("Comprehensive alternates expansion failed, continuing with direct hits: %v", altErr)
+		} else {
+			expandedPartial = expandedPartial || altResp.Hits.Total.Value > len(altResp.Hits.Hits)
+			for _, hit := range altResp.Hits.Hits {
+				var linkedDoc struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(hit.Source, &linkedDoc); err != nil {
+					continue
+				}
+				if isValidMasterID(linkedDoc.ID) {
+					masterIDSet[strings.ToLower(linkedDoc.ID)] = true
+				}
+			}
+		}
+	}
+
 	// If no initial results, return empty response
 	if len(initialDocs) == 0 {
 		return &SearchResponse{
@@ -1226,7 +1290,12 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(mobileNumber string, size 
 	if err != nil {
 		log.Printf("Comprehensive search failed, falling back to initial results: %v", err)
 		// Fall back to initial results
-		return s.convertToSearchResponse(initialResp)
+		fallback, ferr := s.convertToSearchResponse(initialResp)
+		if ferr != nil {
+			return nil, ferr
+		}
+		fallback.Partial = fallback.Partial || expandedPartial
+		return fallback, nil
 	}
 
 	log.Printf("Comprehensive mobile search completed - returned %d out of %d total matching results (track_total_hits capped at %d)",
@@ -1243,7 +1312,12 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(mobileNumber string, size 
 		log.Printf("⚠️ NOTICE: Total hits reached the track_total_hits limit (%d). Actual total may be higher.", trackTotalHits)
 	}
 
-	return s.convertToSearchResponse(comprehensiveResp)
+	result, err := s.convertToSearchResponse(comprehensiveResp)
+	if err != nil {
+		return nil, err
+	}
+	result.Partial = result.Partial || expandedPartial
+	return result, nil
 }
 
 // Helper function to convert opensearchapi response to our SearchResponse
