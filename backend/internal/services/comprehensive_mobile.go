@@ -84,7 +84,12 @@ func mobileMasterTerms(keys []string) []mobileClause {
 
 type mobileHitKey struct{ index, id string }
 
-const mobileBatchSize = 128
+const (
+	mobileBatchSize    = 128
+	mobileQueryTimeout = 20 * time.Second
+	mobileSearchBudget = 60 * time.Second
+	mobilePageReserve  = 5 * time.Second
+)
 
 // Small searches take one request per batch. For larger batches, restart
 // with a scroll snapshot and consume that snapshot from its first hit.
@@ -93,7 +98,7 @@ func (s *OpenSearchService) scanMobileBatch(ctx context.Context, region string, 
 	body, err := json.Marshal(mobileClause{
 		"query":   addRegionFilter(mobileClause{"bool": mobileClause{"should": clauses, "minimum_should_match": 1}}, region),
 		"_source": source, "size": pageSize, "sort": []string{"_doc"},
-		"track_total_hits": true, "timeout": "5s",
+		"track_total_hits": true, "timeout": mobileQueryTimeout.String(),
 	})
 	if err != nil {
 		return 0, err
@@ -181,7 +186,7 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(parent context.Context, nu
 	if size <= 0 || size > 100 {
 		size = 50
 	}
-	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
+	ctx, cancel := context.WithTimeout(parent, mobileSearchBudget)
 	defer cancel()
 
 	// Keep identities for counting and ordering, but at most one response
@@ -200,7 +205,7 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(parent context.Context, nu
 	if from > 0 {
 		// Leave time within the existing deadline to hydrate a later page.
 		var cancelDiscovery context.CancelFunc
-		discoveryCtx, cancelDiscovery = context.WithTimeout(ctx, 23*time.Second)
+		discoveryCtx, cancelDiscovery = context.WithTimeout(ctx, mobileSearchBudget-mobilePageReserve)
 		defer cancelDiscovery()
 	}
 	scan := func(rank int, clauses []mobileClause, fields []string, collect func(Document)) error {
