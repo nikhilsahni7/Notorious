@@ -48,12 +48,13 @@ type Document struct {
 }
 
 type SearchRequest struct {
-	Query      string   `json:"query"`
-	Fields     []string `json:"fields"`
-	AndOr      string   `json:"and_or"` // "AND" or "OR"
-	Size       int      `json:"size"`
-	From       int      `json:"from"`        // Pagination offset
-	UserRegion string   `json:"user_region"` // User's region for filtering: "pan-india" or "delhi-ncr"
+	Progressive bool     `json:"progressive,omitempty"`
+	Query       string   `json:"query"`
+	Fields      []string `json:"fields"`
+	AndOr       string   `json:"and_or"` // "AND" or "OR"
+	Size        int      `json:"size"`
+	From        int      `json:"from"`        // Pagination offset
+	UserRegion  string   `json:"user_region"` // User's region for filtering: "pan-india" or "delhi-ncr"
 }
 
 // Refinement represents a single field-value filter to apply
@@ -73,16 +74,18 @@ type RefineRequest struct {
 	UserRegion         string       `json:"user_region"`         // User's region for filtering
 }
 
+type DocumentHit = struct {
+	Source Document `json:"_source"`
+	Score  float64  `json:"_score"`
+}
+
 type SearchResponse struct {
 	Partial bool `json:"partial,omitempty"`
 	Hits    struct {
 		Total struct {
 			Value int `json:"value"`
 		} `json:"total"`
-		Hits []struct {
-			Source Document `json:"_source"`
-			Score  float64  `json:"_score"`
-		} `json:"hits"`
+		Hits []DocumentHit `json:"hits"`
 	} `json:"hits"`
 	Took int `json:"took"`
 }
@@ -792,12 +795,16 @@ func (s *OpenSearchService) Search(req SearchRequest) (*SearchResponse, error) {
 		return nil, fmt.Errorf("error searching: %v", err)
 	}
 
+	if (resp.Timeout || resp.Shards.Failed > 0) && len(resp.Hits.Hits) == 0 {
+		return nil, fmt.Errorf("search ended before matches were confirmed")
+	}
 	log.Printf("Search completed in %v (OpenSearch took: %dms, total hits: %d)",
 		queryDuration, resp.Took, resp.Hits.Total.Value)
 
 	// Map the SDK response into our SearchResponse struct
 	result := &SearchResponse{
-		Took: resp.Took,
+		Took:    resp.Took,
+		Partial: resp.Timeout || resp.Shards.Failed > 0,
 	}
 
 	result.Hits.Total.Value = resp.Hits.Total.Value
@@ -1097,6 +1104,9 @@ func (s *OpenSearchService) RefineSearch(req RefineRequest) (*SearchResponse, er
 		return nil, fmt.Errorf("error refining search: %v", err)
 	}
 
+	if resp.Timeout || resp.Shards.Failed > 0 {
+		return nil, fmt.Errorf("refinement did not finish")
+	}
 	log.Printf("Refine search completed in %v (OpenSearch took: %dms, total hits: %d)",
 		queryDuration, resp.Took, resp.Hits.Total.Value)
 

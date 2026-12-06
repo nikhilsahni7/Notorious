@@ -253,73 +253,7 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(parent context.Context, nu
 		return err
 	}
 
-	discover := func() error {
-		seed := phoneLinkKey(number)
-		if seed == "" {
-			seed = number
-		}
-		firstIDs, linkedIDs, phones := map[string]bool{}, map[string]bool{}, map[string]bool{}
-		collectPhones := func(doc Document) {
-			for _, value := range []string{doc.Mobile, doc.Alt} {
-				if key := phoneLinkKey(value); key != "" && key != seed {
-					phones[key] = true
-				}
-			}
-		}
-		type identity struct{ name, father, address string }
-		fallbacks := make(map[identity]bool)
-		err := scan(0, phoneLinkTerms([]string{seed}), []string{"id", "mobile", "alt", "name", "fname", "address"}, func(doc Document) {
-			if id := mobileMasterKey(doc.ID); id != "" {
-				firstIDs[id] = true
-				fallbacks = nil
-			} else if fallbacks != nil && doc.Name != "" && doc.Fname != "" && doc.Address != "" {
-				fallbacks[identity{doc.Name, doc.Fname, doc.Address}] = true
-			}
-			collectPhones(doc)
-		})
-		if err != nil {
-			return fmt.Errorf("direct phone matches: %w", err)
-		}
-		for keys := range slices.Chunk(slices.Sorted(maps.Keys(firstIDs)), mobileBatchSize) {
-			if err := scan(1, mobileMasterTerms(keys), []string{"mobile", "alt"}, collectPhones); err != nil {
-				return fmt.Errorf("direct master IDs: %w", err)
-			}
-		}
-		for keys := range slices.Chunk(slices.Sorted(maps.Keys(phones)), mobileBatchSize) {
-			err := scan(2, phoneLinkTerms(keys), []string{"id"}, func(doc Document) {
-				if id := mobileMasterKey(doc.ID); id != "" && !firstIDs[id] {
-					linkedIDs[id] = true
-				}
-			})
-			if err != nil {
-				return fmt.Errorf("linked phones: %w", err)
-			}
-		}
-		for keys := range slices.Chunk(slices.Sorted(maps.Keys(linkedIDs)), mobileBatchSize) {
-			if err := scan(3, mobileMasterTerms(keys), nil, nil); err != nil {
-				return fmt.Errorf("linked phone master IDs: %w", err)
-			}
-		}
-		// Preserve the web search's exact identity fallback when neither phone
-		// step found a usable master ID. All three keyword fields must match.
-		if len(firstIDs) == 0 && len(linkedIDs) == 0 {
-			for group := range slices.Chunk(slices.Collect(maps.Keys(fallbacks)), mobileBatchSize) {
-				var clauses []mobileClause
-				for _, person := range group {
-					clauses = append(clauses, mobileClause{"bool": mobileClause{"filter": []mobileClause{
-						{"term": mobileClause{"name.keyword": person.name}},
-						{"term": mobileClause{"fname.keyword": person.father}},
-						{"term": mobileClause{"address.keyword": person.address}},
-					}}})
-				}
-				if err := scan(4, clauses, nil, nil); err != nil {
-					return fmt.Errorf("exact identity fallback: %w", err)
-				}
-			}
-		}
-		return nil
-	}
-	if err := discover(); err != nil {
+	if err := discoverMobile(number, false, scan); err != nil {
 		if parent.Err() != nil || len(ranks) == 0 {
 			return nil, err
 		}
@@ -380,4 +314,78 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(parent context.Context, nu
 		}{Source: doc})
 	}
 	return result, nil
+}
+
+func discoverMobile(number string, quick bool, scan func(int, []mobileClause, []string, func(Document)) error) error {
+	seed := phoneLinkKey(number)
+	if seed == "" {
+		seed = number
+	}
+	firstIDs, linkedIDs, phones := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	collectPhones := func(doc Document) {
+		for _, value := range []string{doc.Mobile, doc.Alt} {
+			if key := phoneLinkKey(value); key != "" && key != seed {
+				phones[key] = true
+			}
+		}
+	}
+	type identity struct{ name, father, address string }
+	fallbacks := make(map[identity]bool)
+	collectDirect := func(doc Document) {
+		if id := mobileMasterKey(doc.ID); id != "" {
+			firstIDs[id] = true
+			fallbacks = nil
+		} else if fallbacks != nil && doc.Name != "" && doc.Fname != "" && doc.Address != "" {
+			fallbacks[identity{doc.Name, doc.Fname, doc.Address}] = true
+		}
+		collectPhones(doc)
+	}
+	fields := []string{"id", "mobile", "alt", "name", "fname", "address"}
+	if quick {
+		// Publish ordinary keyword hits first. The complete variant scan below
+		// remains authoritative even when this optional fast path misses.
+		_ = scan(-1, []mobileClause{{"term": mobileClause{"mobile": seed}}, {"term": mobileClause{"alt": seed}}}, fields, collectDirect)
+	}
+	err := scan(0, phoneLinkTerms([]string{seed}), fields, collectDirect)
+	if err != nil {
+		return fmt.Errorf("direct phone matches: %w", err)
+	}
+	for keys := range slices.Chunk(slices.Sorted(maps.Keys(firstIDs)), mobileBatchSize) {
+		if err := scan(1, mobileMasterTerms(keys), []string{"mobile", "alt"}, collectPhones); err != nil {
+			return fmt.Errorf("direct master IDs: %w", err)
+		}
+	}
+	for keys := range slices.Chunk(slices.Sorted(maps.Keys(phones)), mobileBatchSize) {
+		err := scan(2, phoneLinkTerms(keys), []string{"id"}, func(doc Document) {
+			if id := mobileMasterKey(doc.ID); id != "" && !firstIDs[id] {
+				linkedIDs[id] = true
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("linked phones: %w", err)
+		}
+	}
+	for keys := range slices.Chunk(slices.Sorted(maps.Keys(linkedIDs)), mobileBatchSize) {
+		if err := scan(3, mobileMasterTerms(keys), nil, nil); err != nil {
+			return fmt.Errorf("linked phone master IDs: %w", err)
+		}
+	}
+	// Preserve the web search's exact identity fallback when neither phone
+	// step found a usable master ID. All three keyword fields must match.
+	if len(firstIDs) == 0 && len(linkedIDs) == 0 {
+		for group := range slices.Chunk(slices.Collect(maps.Keys(fallbacks)), mobileBatchSize) {
+			var clauses []mobileClause
+			for _, person := range group {
+				clauses = append(clauses, mobileClause{"bool": mobileClause{"filter": []mobileClause{
+					{"term": mobileClause{"name.keyword": person.name}},
+					{"term": mobileClause{"fname.keyword": person.father}},
+					{"term": mobileClause{"address.keyword": person.address}},
+				}}})
+			}
+			if err := scan(4, clauses, nil, nil); err != nil {
+				return fmt.Errorf("exact identity fallback: %w", err)
+			}
+		}
+	}
+	return nil
 }

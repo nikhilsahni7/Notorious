@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ func extractMobileNumber(query string) (string, bool) {
 
 type SearchHandler struct {
 	openSearchService *services.OpenSearchService
+	mobileSessions    *services.MobileSessions
 	userRepo          *repository.UserRepository
 	searchHistoryRepo *repository.SearchHistoryRepository
 	notificationSvc   *services.NotificationService
@@ -69,6 +71,7 @@ func NewSearchHandler(
 	ist, _ := time.LoadLocation("Asia/Kolkata")
 	return &SearchHandler{
 		openSearchService: openSearchService,
+		mobileSessions:    services.NewMobileSessions(openSearchService),
 		userRepo:          userRepo,
 		searchHistoryRepo: searchHistoryRepo,
 		notificationSvc:   notificationSvc,
@@ -178,7 +181,40 @@ func (h *SearchHandler) Search(c *gin.Context) {
 	var response *services.SearchResponse
 	var searchErr error
 
-	if isMobileSearch {
+	var session *services.MobileSession
+	var first *services.MobilePage
+	publishSession := false
+	if isMobileSearch && req.Progressive && req.From == 0 {
+		session, searchErr = h.mobileSessions.Begin(uid.String(), user.Region, mobileNumber)
+		if searchErr == nil {
+			defer func() {
+				if !publishSession {
+					h.mobileSessions.Discard(session)
+				}
+			}()
+			searchErr = session.WaitFirst(c.Request.Context())
+			if searchErr == nil {
+				page, err := session.Page(0, req.Size)
+				searchErr = err
+				if err == nil && (page.Total > 0 || page.State == "complete") {
+					first = &page
+					response = &services.SearchResponse{Took: page.Took, Partial: page.Partial}
+					response.Hits.Total.Value = page.Total
+					for _, row := range page.Results {
+						response.Hits.Hits = append(response.Hits.Hits, services.DocumentHit{Source: row.Document})
+					}
+
+				} else if err == nil {
+					searchErr = errors.New("initial lookup incomplete")
+				}
+			}
+		}
+		if searchErr != nil {
+			log.Printf("Progressive mobile search interrupted before first results: %v", searchErr)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "SEARCH_UNAVAILABLE"})
+			return
+		}
+	} else if isMobileSearch {
 		// Use comprehensive mobile search for better results
 		log.Printf("Using comprehensive mobile search for number: %s (original query: %s)", mobileNumber, req.Query)
 		response, searchErr = h.openSearchService.ComprehensiveMobileSearch(c.Request.Context(), mobileNumber, req.From, req.Size, user.Region)
@@ -258,6 +294,17 @@ func (h *SearchHandler) Search(c *gin.Context) {
 			defer cancel()
 			if err := h.searchHistoryRepo.Create(ctx, history); err != nil {
 				log.Printf("failed to save search history for user %s: %v", history.UserID, err)
+				return
+			}
+			if session != nil && first.Partial {
+				total := session.FinalTotal()
+				if total > history.TotalResults {
+					updateCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
+					defer done()
+					if err := h.searchHistoryRepo.SetTotal(updateCtx, history.ID, total); err != nil {
+						log.Printf("Updating linked search history: %v", err)
+					}
+				}
 			}
 		}()
 
@@ -296,7 +343,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		})
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	payload := gin.H{
 		"partial":             response.Partial,
 		"total":               totalResults,
 		"results":             results,
@@ -305,7 +352,50 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		"daily_search_limit":  user.DailySearchLimit,
 		"searches_remaining":  user.DailySearchLimit - user.SearchesUsedToday,
 		"is_duplicate":        isDuplicate && totalResults > 0,
-	})
+	}
+	if first != nil {
+		publishSession = true
+		payload["search_id"], payload["stage"], payload["state"], payload["counts"] = first.SearchID, first.Stage, first.State, first.Counts
+		for i, row := range first.Results {
+			results[i]["relation_level"] = row.Level
+		}
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, payload)
+}
+
+func (h *SearchHandler) MobilePage(c *gin.Context) {
+	uid := c.MustGet("user_id").(uuid.UUID)
+	user, err := h.userRepo.GetByID(c.Request.Context(), uid)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if !user.IsActive {
+		c.Status(http.StatusForbidden)
+		return
+	}
+	job := h.mobileSessions.Lookup(c.Param("session"), uid.String(), user.Region)
+	if job == nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	from, err1 := strconv.Atoi(c.DefaultQuery("from", "0"))
+	size, err2 := strconv.Atoi(c.DefaultQuery("size", "100"))
+	if err1 != nil || err2 != nil || from < 0 || size < 1 || size > 100 {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if c.Request.Method == http.MethodPost {
+		job.Continue()
+	}
+	page, err := job.Page(from, size)
+	if err != nil {
+		c.Status(http.StatusGone)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, page)
 }
 
 // RefineSearch allows users to filter existing search results without consuming search credits

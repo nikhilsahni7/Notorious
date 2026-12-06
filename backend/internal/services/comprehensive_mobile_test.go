@@ -151,6 +151,25 @@ func TestComprehensiveMobileSearchFollowsMasterAndAlternateLinks(t *testing.T) {
 	}
 	svc := mobileFixtureService(t, docs)
 	want := []string{"ia", "ib", "ic", "id", "ie", "je", "if"}
+	sessions := NewMobileSessions(svc)
+	job, err := sessions.Begin("tester", "delhi-ncr", seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Discard(job)
+	waitMobile(t, job.done)
+	prog, err := job.Page(0, 100)
+	if err != nil || prog.State != "complete" || prog.Counts != [5]int{2, 1, 3, 1, 0} {
+		t.Fatalf("progressive counts %+v, err=%v", prog, err)
+	}
+	var ids []string
+	for _, row := range prog.Results {
+		ids = append(ids, row.OID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, slices.Sorted(slices.Values(want))) {
+		t.Fatalf("progressive matches %v", ids)
+	}
 	for _, size := range []int{50, 2} {
 		var got []string
 		for from := 0; from < len(want)+size; from += size {

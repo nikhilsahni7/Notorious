@@ -3,10 +3,13 @@ package main
 // CI trigger: backend deploy test.
 import (
 	"context"
+	"errors"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"notorious-backend/internal/config"
@@ -306,6 +309,9 @@ func main() {
 				}
 			}()
 		}
+		pages := r.Group("/search/sessions", authMiddleware.AuthRequired(), middleware.NewRateLimiter(300, time.Minute).Limit())
+		pages.GET("/:session", searchHandler.MobilePage)
+		pages.POST("/:session/continue", searchHandler.MobilePage)
 		searchRoutes := r.Group("/search")
 		// Rate limit search (100 per minute per IP)
 		searchRoutes.Use(authMiddleware.AuthRequired(), middleware.SearchRateLimiter())
@@ -324,5 +330,21 @@ func main() {
 	}
 
 	log.Printf("Server starting on port %s", port)
-	r.Run(":" + port)
+	srv := &http.Server{Addr: ":" + port, Handler: r}
+	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- srv.ListenAndServe() }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Public API listener failed: %v", err)
+		}
+	case <-stopping.Done():
+		ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("Public API shutdown: %v", err)
+		}
+	}
 }
