@@ -28,6 +28,10 @@ export function LinkedProgressPanel({ progress, interrupted, page, onRetry }: Pr
         <h3 className="text-base font-semibold text-white">{title}</h3>
         {subtitle && <p className="mt-1 text-sm text-slate-300">{subtitle}</p>}
       </div>
+      {progress && <div className="flex items-baseline gap-2 rounded-lg border border-sky-800/60 bg-[#08192e] px-3 py-1.5">
+        <span className="text-base font-semibold tabular-nums text-cyan-200">{progress.counts.reduce((sum, count) => sum + count, 0).toLocaleString()}</span>
+        <span className="text-xs text-slate-300">confirmed</span>
+      </div>}
       {onRetry && <button type="button" onClick={onRetry} className="flex min-h-10 items-center gap-2 rounded-lg border border-sky-700 px-3 text-sm text-sky-200 hover:bg-sky-900/60"><RotateCcw size={14}/>{paused && !stopped ? "Continue search" : "Try again"}</button>}
     </div>
     {(progress || !stopped) && <ol aria-label="Linked search stages" className="mt-4 grid gap-y-3 border-t border-sky-900/60 pt-4 sm:grid-flow-col sm:auto-cols-fr">
@@ -39,7 +43,7 @@ export function LinkedProgressPanel({ progress, interrupted, page, onRetry }: Pr
         return <li key={name} aria-current={active ? "step" : undefined} className="flex items-center gap-3 sm:block">
           <div className="flex items-center">
             <span className={`relative grid h-5 w-5 shrink-0 place-items-center rounded-full border ${active || done ? "border-cyan-400 bg-cyan-950 text-cyan-200" : "border-slate-600 text-slate-500"}`}>
-              {active && <span aria-hidden className="absolute inset-0 rounded-full border border-cyan-300 motion-safe:animate-ping"/>}
+              {active && <span aria-hidden className="absolute inset-0 rounded-full border border-cyan-300 linked-stage-pulse"/>}
               {done ? <Check aria-hidden size={12}/> : <Circle aria-hidden size={6} fill="currentColor"/>}
             </span>
             {i < stages.length-1 && <span aria-hidden className={`hidden h-px flex-1 sm:block ${done ? "bg-cyan-600" : "bg-slate-700"}`}/>}

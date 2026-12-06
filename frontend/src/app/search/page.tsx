@@ -265,7 +265,7 @@ export default function SearchPage() {
       setIsDuplicateSearch(data.is_duplicate || false);
 
       // Trigger festive blast for successful searches
-      if (page === 1 && data.results && data.results.length > 0) {
+      if (!linked && page === 1 && data.results && data.results.length > 0) {
         triggerFestiveQuickBlast();
       }
 
@@ -793,6 +793,7 @@ export default function SearchPage() {
             </div>
 
             <ResultsTable
+              streamPage={view ? `${view.data.search_id}/${currentPage}` : undefined}
               counts={view?.data.counts}
               searchedPhone={baseQuery.replace(/^(mobile|alt):/i, "")}
               results={results}
