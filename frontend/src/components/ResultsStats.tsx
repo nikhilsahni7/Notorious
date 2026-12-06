@@ -4,6 +4,7 @@ interface ResultsStatsProps {
   startIndex: number;
   endIndex: number;
   totalResults: number;
+  partial?: boolean;
   searchTime: number;
   filterQuery: string;
   onFilterChange: (value: string) => void;
@@ -13,6 +14,7 @@ export function ResultsStats({
   startIndex,
   endIndex,
   totalResults,
+  partial,
   searchTime,
   filterQuery,
   onFilterChange,
@@ -24,7 +26,7 @@ export function ResultsStats({
         <span className="text-white font-bold">
           {startIndex + 1}-{endIndex}
         </span>{" "}
-        of{" "}
+        of {partial && "at least "}
         <span className="text-white font-bold">
           {totalResults.toLocaleString()}
         </span>{" "}
