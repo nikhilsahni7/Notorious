@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 
 interface PaginationProps {
   currentPage: number;
+  loadingPage?: number | null;
   totalPages: number;
   onPrevPage: () => void;
   onNextPage: () => void;
@@ -10,6 +11,7 @@ interface PaginationProps {
 
 export function Pagination({
   currentPage,
+  loadingPage,
   totalPages,
   onPrevPage,
   onNextPage,
@@ -20,7 +22,7 @@ export function Pagination({
     <div className="flex flex-wrap items-center justify-center gap-3 bg-[#081a35] p-3 rounded-lg">
       <Button
         onClick={onPrevPage}
-        disabled={currentPage === 1}
+        disabled={loadingPage != null || currentPage === 1}
         className="bg-sky-500 hover:bg-sky-600 disabled:opacity-50 disabled:cursor-not-allowed text-white"
         size="sm"
       >
@@ -28,11 +30,11 @@ export function Pagination({
         Previous
       </Button>
       <span className="text-white font-semibold text-sm px-4">
-        Page {currentPage} of {totalPages}
+        {loadingPage ? `Loading page ${loadingPage}…` : `Page ${currentPage} of ${totalPages}`}
       </span>
       <Button
         onClick={onNextPage}
-        disabled={currentPage === totalPages}
+        disabled={loadingPage != null || currentPage === totalPages}
         className="bg-sky-500 hover:bg-sky-600 disabled:opacity-50 disabled:cursor-not-allowed text-white"
         size="sm"
       >

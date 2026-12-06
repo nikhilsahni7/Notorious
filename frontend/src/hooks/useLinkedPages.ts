@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError } from "@/lib/api-client";
+import { searchService, type LinkedProgress, type SearchResponse } from "@/services/search.service";
+import type { Person } from "@/types/person";
+
+type Snapshot = SearchResponse & LinkedProgress;
+interface View {
+  data: Snapshot;
+  page: number;
+  interrupted?: boolean;
+  expired?: boolean;
+}
+
+export function useLinkedPages(token: string | null, size: number) {
+  const [view, setView] = useState<View | null>(null);
+  const [pending, setPending] = useState<number | null>(null);
+  const active = useRef<View | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const pages = useRef(new Map<number, Person[]>());
+
+  const display = useCallback((next: View | null) => {
+    active.current = next;
+    setView(next);
+  }, []);
+
+  const clear = useCallback(() => {
+    request.current?.abort();
+    pages.current.clear();
+    display(null);
+    setPending(null);
+  }, [display]);
+
+  const remember = useCallback((data: Snapshot, page: number) => {
+    if (data.results.length === size || data.state === "complete") {
+      pages.current.set(page, data.results);
+      if (pages.current.size > 12) pages.current.delete(pages.current.keys().next().value!);
+    }
+    display({data, page});
+  }, [display, size]);
+
+  const load = useCallback(async (page: number, resume = false, poll = false) => {
+    const prev = active.current;
+    if (!prev || !token) return false;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    if (!poll) setPending(page);
+    const cached = pages.current.get(page);
+    if (!poll && !resume && cached && prev.data.state === "complete") {
+      display({...prev, page, data: {...prev.data, results: cached}});
+      setPending(null);
+      return true;
+    }
+    try {
+      const data = await searchService.linkedPage(prev.data.search_id, page, size, token, resume, controller.signal);
+      if (controller.signal.aborted) return false;
+      remember(data, page);
+      return true;
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        display({...prev, interrupted: true, expired: e instanceof ApiError && [403, 404, 410].includes(e.status)});
+      }
+      return false;
+    } finally {
+      if (!controller.signal.aborted) setPending(null);
+    }
+  }, [display, remember, size, token]);
+
+  useEffect(() => {
+    if (pending || !view || view.data.state !== "running" || view.interrupted) return;
+    const timer = window.setTimeout(() => { void load(view.page, false, true); }, 1250);
+    return () => clearTimeout(timer);
+  }, [load, view, pending]);
+
+  useEffect(() => () => { request.current?.abort(); }, [token]);
+  return { view, pending, clear, remember, load };
+}
