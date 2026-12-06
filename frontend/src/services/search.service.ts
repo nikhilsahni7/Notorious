@@ -16,6 +16,7 @@ export interface SearchRequest {
 }
 
 export interface SearchResponse {
+  partial?: boolean;
   total: number;
   results: Person[];
   took_ms: number;

@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/contexts/AuthContext";
 import { useIstCountdown } from "@/hooks/useIstCountdown";
-import { useSearch } from "@/hooks/useSearch";
+import { formatSearchQuery, useSearch } from "@/hooks/useSearch";
 import { notificationService } from "@/services/notification.service";
 import { searchService } from "@/services/search.service";
 import { optInToPush } from "@/lib/push";
@@ -65,6 +65,8 @@ interface LastSearchData {
   totalResults: number;
   searchTime: number;
   timestamp: number;
+  partial?: boolean;
+  page?: number;
 }
 
 export default function SearchPage() {
@@ -80,6 +82,8 @@ export default function SearchPage() {
   const [results, setResults] = useState<Person[]>([]);
   const [totalResults, setTotalResults] = useState(0);
   const [searchTime, setSearchTime] = useState(0);
+  const [partial, setPartial] = useState(false);
+  const [searchUnavailable, setSearchUnavailable] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [isCopyingAll, setIsCopyingAll] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -109,6 +113,10 @@ export default function SearchPage() {
             oid: lastSearch.fields.oid ?? "",
           });
           setOperator(lastSearch.operator);
+          setBaseQuery(formatSearchQuery(lastSearch.fields, lastSearch.operator));
+          setBaseOperator(lastSearch.operator);
+          setCurrentPage(lastSearch.page || 1);
+          setPartial(lastSearch.partial === true);
           setResults(lastSearch.results || []);
           setTotalResults(lastSearch.totalResults || 0);
           setSearchTime(lastSearch.searchTime || 0);
@@ -176,6 +184,8 @@ export default function SearchPage() {
     setTotalResults(0);
     setCurrentPage(1);
     setSearchTime(0);
+    setPartial(false);
+    setSearchUnavailable(false);
     setIsDuplicateSearch(false);
     setActiveRefinements([]);
     setIsRefinedView(false);
@@ -184,12 +194,14 @@ export default function SearchPage() {
   };
 
   const executeSearch = async (page: number = 1) => {
-    setIsDuplicateSearch(false);
-    setActiveRefinements([]);
-    setIsRefinedView(false);
+    const query = formatSearchQuery(searchFields, operator);
+    setSearchUnavailable(false);
 
     try {
       const data = await performSearch(searchFields, operator, page, PAGE_SIZE);
+      setActiveRefinements([]);
+      setIsRefinedView(false);
+      setPartial(data.partial === true);
       setResults(data.results || []);
       setTotalResults(data.total || 0);
       setSearchTime(data.took_ms || 0);
@@ -201,13 +213,7 @@ export default function SearchPage() {
       }
 
       // Store base query for refinement
-      const queries: string[] = [];
-      Object.entries(searchFields).forEach(([field, value]) => {
-        if (value.trim()) {
-          queries.push(`${field}:${value.trim()}`);
-        }
-      });
-      setBaseQuery(queries.join(` ${operator} `));
+      setBaseQuery(query);
       setBaseOperator(operator);
 
       // Update search limits in real-time
@@ -233,12 +239,26 @@ export default function SearchPage() {
         totalResults: data.total || 0,
         searchTime: data.took_ms || 0,
         timestamp: Date.now(),
+        partial: data.partial === true,
+        page,
       };
       localStorage.setItem(LAST_SEARCH_KEY, JSON.stringify(lastSearchData));
 
       setCurrentPage(page);
     } catch (error) {
       console.error("Search failed:", error);
+      if (error instanceof ApiError && error.status === 503) {
+        setSearchUnavailable(true);
+        if (baseQuery !== query) {
+          setResults([]);
+          setTotalResults(0);
+          setPartial(false);
+          setCurrentPage(1);
+          setBaseQuery("");
+          localStorage.removeItem(LAST_SEARCH_KEY);
+        }
+        return;
+      }
       if (error instanceof ApiError && error.status === 429) {
         // Distinguish the daily-limit 429 (carries daily_search_limit) from
         // the per-minute SearchRateLimiter 429 (no limit fields) — only the
@@ -287,6 +307,7 @@ export default function SearchPage() {
       setSearchTime(data.took_ms || 0);
       setCurrentPage(1);
       setIsRefinedView(true);
+      setSearchUnavailable(false);
 
       // Refinement doesn't consume search credits
       if (data.searches_used_today !== undefined) {
@@ -658,11 +679,18 @@ export default function SearchPage() {
           </div>
         </div>
 
+        {searchUnavailable && (
+          <p role="status" className="mt-3 text-sm text-slate-300">
+            Search is temporarily unavailable.
+          </p>
+        )}
+
         {/* Results - Compact */}
         {totalResults > 0 && (
           <>
             {/* Refine Search Component */}
             <RefineSearch
+              partial={partial && !isRefinedView}
               totalResults={totalResults}
               activeRefinements={activeRefinements}
               onAddRefinement={handleAddRefinement}
@@ -684,6 +712,7 @@ export default function SearchPage() {
 
             <div className="mb-3">
               <ResultsStats
+                partial={partial && !isRefinedView}
                 startIndex={startIndex}
                 endIndex={endIndex}
                 totalResults={totalResults}
@@ -713,7 +742,7 @@ export default function SearchPage() {
         )}
 
         {/* No Results Message */}
-        {!loading && totalResults === 0 && (
+        {!loading && !searchUnavailable && totalResults === 0 && (
           <div className="bg-[#081a35] p-12 rounded-lg border border-gray-700 text-center">
             <SearchIcon className="h-16 w-16 mx-auto mb-4 text-gray-600" />
             <h3 className="text-xl font-semibold text-white mb-2">

@@ -3,6 +3,13 @@ import { SearchResponse, searchService } from "@/services/search.service";
 import { SearchFields, SearchOperator } from "@/types/person";
 import { useState } from "react";
 
+export function formatSearchQuery(fields: SearchFields, operator: SearchOperator) {
+  return Object.entries(fields)
+    .filter(([, value]) => value.trim())
+    .map(([field, value]) => `${field}:${value.trim()}`)
+    .join(` ${operator} `);
+}
+
 export function useSearch(token: string | null) {
   const [loading, setLoading] = useState(false);
 
@@ -19,18 +26,10 @@ export function useSearch(token: string | null) {
     setLoading(true);
 
     try {
-      const queries: string[] = [];
-      Object.entries(searchFields).forEach(([field, value]) => {
-        if (value.trim()) {
-          queries.push(`${field}:${value.trim()}`);
-        }
-      });
-
-      if (queries.length === 0) {
+      const queryString = formatSearchQuery(searchFields, operator);
+      if (!queryString) {
         throw new Error("Please enter at least one search term");
       }
-
-      const queryString = queries.join(` ${operator} `);
       const from = (page - 1) * pageSize;
 
       const data = await searchService.search(

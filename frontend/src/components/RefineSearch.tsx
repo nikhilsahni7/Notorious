@@ -7,6 +7,7 @@ import { useState } from "react";
 
 interface RefineSearchProps {
   totalResults: number;
+  partial?: boolean;
   activeRefinements: Refinement[];
   onAddRefinement: (refinement: Refinement) => void;
   onRemoveRefinement: (index: number) => void;
@@ -17,6 +18,7 @@ interface RefineSearchProps {
 
 export function RefineSearch({
   totalResults,
+  partial,
   activeRefinements,
   onAddRefinement,
   onRemoveRefinement,
@@ -65,7 +67,7 @@ export function RefineSearch({
       </div>
 
       <div className="text-sm text-gray-300 mb-3">
-        Found <span className="font-bold text-sky-400">{totalResults}</span>{" "}
+        Found {partial && "at least "}<span className="font-bold text-sky-400">{totalResults}</span>{" "}
         results. Add filters to narrow down your search.
       </div>
 
