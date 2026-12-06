@@ -280,32 +280,34 @@ func (s *OpenSearchService) TransformDocument(rawDoc map[string]interface{}) Doc
 		Region:             "pan-india", // Default region
 	}
 
-	// Map fields, dropping _id and circle
+	// Map fields, dropping _id and circle. All values are trimmed: source
+	// data contains padded values (e.g. " 7257098563 ") which would
+	// otherwise break exact keyword matching downstream.
 	if val, ok := rawDoc["mobile"].(string); ok {
-		doc.Mobile = val
+		doc.Mobile = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["name"].(string); ok {
-		doc.Name = val
+		doc.Name = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["fname"].(string); ok {
-		doc.Fname = val
+		doc.Fname = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["address"].(string); ok {
-		doc.Address = val
-		doc.AltAddress = val // Copy address to alt_address
+		doc.Address = strings.TrimSpace(val)
+		doc.AltAddress = doc.Address // Copy address to alt_address
 	}
 	if val, ok := rawDoc["alt"].(string); ok {
-		doc.Alt = val
+		doc.Alt = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["id"].(string); ok {
-		doc.ID = val
+		doc.ID = strings.TrimSpace(val)
 	}
 	// Explicitly handle oid - if present in rawDoc, use it, otherwise leave empty
 	if val, ok := rawDoc["oid"].(string); ok && val != "" {
-		doc.OID = val
+		doc.OID = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["email"].(string); ok {
-		doc.Email = val
+		doc.Email = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["_id"].(map[string]interface{}); ok {
 		if oid, ok := val["$oid"].(string); ok && oid != "" {
