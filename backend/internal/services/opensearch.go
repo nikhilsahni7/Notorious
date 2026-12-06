@@ -364,6 +364,30 @@ func generateDocumentID(doc Document) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// paddedTermClauses covers source records stored with stray surrounding
+// whitespace (e.g. " 7257098563 "). TransformDocument trims new writes;
+// these variants keep exact-match behavior working for legacy rows.
+func paddedTermClauses(field string, values ...string) []map[string]interface{} {
+	seen := make(map[string]bool)
+	clauses := make([]map[string]interface{}, 0, len(values)*4)
+	add := func(v string) {
+		if v == "" || seen[v] {
+			return
+		}
+		seen[v] = true
+		clauses = append(clauses, map[string]interface{}{
+			"term": map[string]interface{}{field: v},
+		})
+	}
+	for _, value := range values {
+		add(value)
+		add(" " + value)
+		add(value + " ")
+		add(" " + value + " ")
+	}
+	return clauses
+}
+
 // buildFieldQuery creates the appropriate query based on field type
 // Uses STRICT EXACT matching - NO fuzzy/partial matches for names
 // Phone numbers support prefix for typing partial numbers
@@ -371,67 +395,51 @@ func buildFieldQuery(field, value string) map[string]interface{} {
 	value = strings.TrimSpace(value)
 	valueLower := strings.ToLower(value)
 
-	// Phone number fields (mobile, alt) - exact term or prefix
+	// Phone numbers support prefix for typing partial numbers
 	if field == "mobile" || field == "alt" {
-		// Exact match or prefix for typing partial numbers
+		// Exact match (plus padded legacy variants) or prefix for typing partial numbers
+		shouldClause := paddedTermClauses(field, valueLower)
+		shouldClause = append(shouldClause, map[string]interface{}{
+			// Prefix for partial numbers
+			"prefix": map[string]interface{}{
+				field: valueLower,
+			},
+		})
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					{
-						// Exact match
-						"term": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-					{
-						// Prefix for partial numbers
-						"prefix": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-				},
+				"should":               shouldClause,
 				"minimum_should_match": 1,
 			},
 		}
 	}
 
-	// ID field - exact term or prefix
+	// ID field - exact term (plus padded legacy variants) or prefix
 	if field == "id" || field == "oid" {
+		shouldClause := paddedTermClauses(field, valueLower)
+		shouldClause = append(shouldClause, map[string]interface{}{
+			"prefix": map[string]interface{}{
+				field: valueLower,
+			},
+		})
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					{
-						"term": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-					{
-						"prefix": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-				},
+				"should":               shouldClause,
 				"minimum_should_match": 1,
 			},
 		}
 	}
 
-	// Email field - exact term or prefix
+	// Email field - exact term (plus padded legacy variants) or prefix
 	if field == "email" {
+		shouldClause := paddedTermClauses(field, valueLower)
+		shouldClause = append(shouldClause, map[string]interface{}{
+			"prefix": map[string]interface{}{
+				field: valueLower,
+			},
+		})
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					{
-						"term": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-					{
-						"prefix": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-				},
+				"should":               shouldClause,
 				"minimum_should_match": 1,
 			},
 		}
