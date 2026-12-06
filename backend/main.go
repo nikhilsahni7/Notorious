@@ -291,7 +291,11 @@ func main() {
 			internal.Use(gin.Recovery())
 			internal.POST("/internal/telegram/search", middleware.NewRateLimiter(120, time.Minute).Limit(), searchHandler.TelegramSearch(secret))
 			internal.POST("/internal/telegram/admin/search", searchHandler.TelegramAdminSearch(secret))
-			listener, err := net.Listen("tcp", "127.0.0.1:8081")
+			internalAddr := os.Getenv("INTERNAL_LISTEN_ADDR")
+			if internalAddr == "" {
+				internalAddr = "127.0.0.1:8081"
+			}
+			listener, err := net.Listen("tcp", internalAddr)
 			if err != nil {
 				log.Fatalf("cannot start private search listener: %v", err)
 			}

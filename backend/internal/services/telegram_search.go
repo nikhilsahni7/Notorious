@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/opensearch-project/opensearch-go/v3/opensearchapi"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -145,19 +146,6 @@ func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, reg
 		values = values[:maxExpansionTerms]
 		partial = true
 	}
-	linked := initial
-	if len(values) > 0 {
-		linked, err = search("documents", 3*time.Second, "3s", map[string]interface{}{"terms": map[string]interface{}{"id": values}}, maxExpansionHits, []string{"id", "mobile", "alt"}, maxExpansionHits+1, true)
-		if err != nil {
-			if directCount > 0 {
-				log.Printf("telegram search stage=documents type=%s fallback=direct", kind)
-				directResult.Partial = true
-				return directResult, nil
-			}
-			return nil, err
-		}
-		partial = partial || linked.Hits.Total.Value > len(linked.Hits.Hits) || linked.Hits.Total.Relation == "gte"
-	}
 	phones := make(map[string]bool)
 	collectPhones := func(hits []opensearchapi.SearchHit) {
 		for _, hit := range hits {
@@ -173,6 +161,72 @@ func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, reg
 		}
 	}
 	collectPhones(initial.Hits.Hits)
+	roundOneNumbers := func() []string {
+		if len(phones) == 0 {
+			return nil
+		}
+		numbers := make([]string, 0, len(phones))
+		for number := range phones {
+			numbers = append(numbers, number)
+		}
+		sort.Strings(numbers)
+		if len(numbers) > maxExpansionTerms {
+			numbers = numbers[:maxExpansionTerms]
+			partial = true
+		}
+		return numbers
+	}()
+	alternatesQuery := func(numbers []string) map[string]interface{} {
+		return map[string]interface{}{"bool": map[string]interface{}{"should": []interface{}{map[string]interface{}{"terms": map[string]interface{}{"mobile": numbers}}, map[string]interface{}{"terms": map[string]interface{}{"alt": numbers}}}, "minimum_should_match": 1}}
+	}
+	// Run the documents hop and the first alternates hop concurrently: both
+	// derive only from the direct hits, so neither waits for the other.
+	linked := initial
+	var alternateRoundOne *opensearchapi.SearchResp
+	g, gctx := errgroup.WithContext(ctx)
+	if len(values) > 0 {
+		g.Go(func() error {
+			var err error
+			linked, err = search("documents", 3*time.Second, "3s", map[string]interface{}{"terms": map[string]interface{}{"id": values}}, maxExpansionHits, []string{"id", "mobile", "alt"}, maxExpansionHits+1, true)
+			_ = gctx
+			return err
+		})
+	}
+	if len(roundOneNumbers) > 0 {
+		roundOne := roundOneNumbers
+		g.Go(func() error {
+			var e error
+			alternateRoundOne, e = search("alternates-r1", 3*time.Second, "3s", alternatesQuery(roundOne), maxExpansionHits, []string{"id"}, maxExpansionHits+1, true)
+			_ = gctx
+			return e
+		})
+	}
+	if err := g.Wait(); err != nil {
+		if directCount > 0 {
+			log.Printf("telegram search stage=expansion type=%s fallback=direct", kind)
+			directResult.Partial = true
+			return directResult, nil
+		}
+		return nil, err
+	}
+	if linked != initial {
+		partial = partial || linked.Hits.Total.Value > len(linked.Hits.Hits) || linked.Hits.Total.Relation == "gte"
+	}
+	if alternateRoundOne != nil {
+		partial = partial || alternateRoundOne.Hits.Total.Value > len(alternateRoundOne.Hits.Hits) || alternateRoundOne.Hits.Total.Relation == "gte"
+		for _, hit := range alternateRoundOne.Hits.Hits {
+			var doc struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(hit.Source, &doc) == nil && isValidMasterID(doc.ID) {
+				ids[strings.ToLower(doc.ID)] = true
+			}
+		}
+	}
+	knownPhones := make(map[string]bool, len(phones))
+	for p := range phones {
+		knownPhones[p] = true
+	}
 	if linked != initial {
 		collectPhones(linked.Hits.Hits)
 	}
@@ -187,11 +241,28 @@ func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, reg
 			numbers = numbers[:maxExpansionTerms]
 			partial = true
 		}
-		q := map[string]interface{}{"bool": map[string]interface{}{"should": []interface{}{map[string]interface{}{"terms": map[string]interface{}{"mobile": numbers}}, map[string]interface{}{"terms": map[string]interface{}{"alt": numbers}}}, "minimum_should_match": 1}}
-		alternate, e := search("alternates", 3*time.Second, "3s", q, maxExpansionHits, []string{"id"}, maxExpansionHits+1, true)
+	}
+	// Second alternates round only for numbers the documents hop surfaced
+	// beyond round one. Identical union semantics, one overlapped stage saved
+	// in the common case where the documents hop adds nothing new.
+	var roundTwo []string
+	if alternateRoundOne != nil {
+		for _, number := range numbers {
+			if !knownPhones[number] {
+				roundTwo = append(roundTwo, number)
+			}
+		}
+	} else if len(numbers) > 0 {
+		// Round one never ran (no phones in the direct hits) but the
+		// documents hop surfaced some: run the full alternates hop now,
+		// exactly as the sequential version would have.
+		roundTwo = numbers
+	}
+	if len(roundTwo) > 0 {
+		alternate, e := search("alternates-r2", 3*time.Second, "3s", alternatesQuery(roundTwo), maxExpansionHits, []string{"id"}, maxExpansionHits+1, true)
 		if e != nil {
 			if directCount > 0 {
-				log.Printf("telegram search stage=alternates type=%s fallback=direct", kind)
+				log.Printf("telegram search stage=alternates-r2 type=%s fallback=direct", kind)
 				directResult.Partial = true
 				return directResult, nil
 			}
@@ -206,6 +277,9 @@ func (s *OpenSearchService) TelegramSearch(ctx context.Context, kind, value, reg
 				ids[strings.ToLower(doc.ID)] = true
 			}
 		}
+	} else if alternateRoundOne == nil {
+		// No alternates hop ran at all (no phones anywhere): nothing to merge.
+		_ = numbers
 	}
 	values = values[:0]
 	for id := range ids {
