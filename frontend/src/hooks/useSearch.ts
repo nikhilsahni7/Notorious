@@ -35,6 +35,7 @@ export function useSearch(token: string | null) {
       const data = await searchService.search(
         {
           query: queryString,
+          progressive: page === 1,
           fields: [
             "id",
             "oid",

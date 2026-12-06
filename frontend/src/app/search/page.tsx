@@ -7,6 +7,8 @@ import { ChatNotificationBadge } from "@/components/chat/ChatNotificationBadge";
 import { LatestAnnouncement } from "@/components/chat/LatestAnnouncement";
 import { Pagination } from "@/components/Pagination";
 import { RefineSearch } from "@/components/RefineSearch";
+import { LinkedProgressPanel } from "@/components/LinkedProgressPanel";
+import { useLinkedPages } from "@/hooks/useLinkedPages";
 import { ResultsStats } from "@/components/ResultsStats";
 import { ResultsTable } from "@/components/ResultsTable";
 import { SearchForm } from "@/components/SearchForm";
@@ -16,7 +18,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useIstCountdown } from "@/hooks/useIstCountdown";
 import { formatSearchQuery, useSearch } from "@/hooks/useSearch";
 import { notificationService } from "@/services/notification.service";
-import { searchService } from "@/services/search.service";
+import { searchService, type LinkedProgress, type SearchResponse } from "@/services/search.service";
 import { optInToPush } from "@/lib/push";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -45,7 +47,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 const LAST_SEARCH_KEY = "knotorious_last_search";
 const DEFAULT_SEARCH_FIELDS: SearchFields = {
   id: "",
@@ -67,27 +69,33 @@ interface LastSearchData {
   timestamp: number;
   partial?: boolean;
   page?: number;
+  linked?: SearchResponse & LinkedProgress;
 }
 
 export default function SearchPage() {
   const { user, token, logout, isLoading, updateUser } = useAuth();
   const router = useRouter();
   const { performSearch, loading } = useSearch(token);
+  const {view, pending: linkedPending, clear: clearLinked, remember, load: loadLinked} = useLinkedPages(token, PAGE_SIZE);
+  const savedKey = user ? `${LAST_SEARCH_KEY}:${user.id}:${user.region}` : null;
+  const resultTop = useRef<HTMLDivElement>(null);
+  const [pendingPage, setPendingPage] = useState<number | null>(null);
+  const [hasCompletedResponse, setHasCompletedResponse] = useState(false);
   const istClock = useIstCountdown();
 
   const [searchFields, setSearchFields] = useState<SearchFields>({
     ...DEFAULT_SEARCH_FIELDS,
   });
   const [operator, setOperator] = useState<SearchOperator>("AND");
-  const [results, setResults] = useState<Person[]>([]);
-  const [totalResults, setTotalResults] = useState(0);
-  const [searchTime, setSearchTime] = useState(0);
-  const [partial, setPartial] = useState(false);
+  const [baseResults, setResults] = useState<Person[]>([]);
+  const [baseTotalResults, setTotalResults] = useState(0);
+  const [baseSearchTime, setSearchTime] = useState(0);
+  const [basePartial, setPartial] = useState(false);
   const [retryPage, setRetryPage] = useState<number | null>(null);
   const searchAttempt = useRef(0);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [isCopyingAll, setIsCopyingAll] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [baseCurrentPage, setCurrentPage] = useState(1);
   const [searchesUsed, setSearchesUsed] = useState(0);
   const [searchLimit, setSearchLimit] = useState(0);
   const [isDuplicateSearch, setIsDuplicateSearch] = useState(false);
@@ -101,10 +109,20 @@ export default function SearchPage() {
   const [baseOperator, setBaseOperator] = useState<SearchOperator>("AND");
   const [isRefinedView, setIsRefinedView] = useState(false);
 
+  const results = view?.data.results ?? baseResults;
+  const totalResults = view?.data.total ?? baseTotalResults;
+  const currentPage = view?.page ?? baseCurrentPage;
+  const partial = view?.data.partial ?? basePartial;
+  const searchTime = view?.data.took_ms ?? baseSearchTime;
+  const focusResults = () => requestAnimationFrame(() => {
+    resultTop.current?.focus({preventScroll: true});
+    resultTop.current?.scrollIntoView({block: "start"});
+  });
+
   // Load last search on mount
   useEffect(() => {
-    if (!isLoading && token) {
-      const savedSearch = localStorage.getItem(LAST_SEARCH_KEY);
+    if (!isLoading && token && savedKey) {
+      const savedSearch = localStorage.getItem(savedKey);
       if (savedSearch) {
         try {
           const lastSearch: LastSearchData = JSON.parse(savedSearch);
@@ -113,6 +131,8 @@ export default function SearchPage() {
             ...lastSearch.fields,
             oid: lastSearch.fields.oid ?? "",
           });
+          if (lastSearch.linked) remember(lastSearch.linked, lastSearch.page || 1);
+          setHasCompletedResponse(!lastSearch.partial);
           setOperator(lastSearch.operator);
           setBaseQuery(formatSearchQuery(lastSearch.fields, lastSearch.operator));
           setBaseOperator(lastSearch.operator);
@@ -126,7 +146,7 @@ export default function SearchPage() {
         }
       }
     }
-  }, [isLoading, token]);
+  }, [isLoading, token, savedKey, remember]);
 
   useEffect(() => {
     if (!isLoading && !token) {
@@ -182,6 +202,9 @@ export default function SearchPage() {
 
   const resetSearch = () => {
     searchAttempt.current++;
+    clearLinked();
+    setPendingPage(null);
+    setHasCompletedResponse(false);
     setSearchFields({ ...DEFAULT_SEARCH_FIELDS });
     setResults([]);
     setTotalResults(0);
@@ -193,18 +216,45 @@ export default function SearchPage() {
     setActiveRefinements([]);
     setIsRefinedView(false);
     setBaseQuery("");
-    localStorage.removeItem(LAST_SEARCH_KEY);
+    if (savedKey) localStorage.removeItem(savedKey);
   };
 
-  const executeSearch = async (page: number = 1) => {
+  const executeSearch = async (page: number = 1, navigating = false) => {
     const query = formatSearchQuery(searchFields, operator);
-    if (!query || loading || (searchLimit > 0 && searchesUsed >= searchLimit)) return;
+    if (!query || loading || linkedPending || pendingPage) return;
+    if (view && (navigating || (page > 1 && retryPage === page && query === baseQuery))) {
+      setRetryPage(null);
+      if (await loadLinked(page)) focusResults();
+      else { setRetryPage(page); focusResults(); }
+      return;
+    }
+    if (searchLimit > 0 && searchesUsed >= searchLimit) return;
     const attempt = ++searchAttempt.current;
+    if (view && baseQuery === query) {
+      setResults(results);
+      setTotalResults(totalResults);
+      setPartial(partial);
+      setCurrentPage(currentPage);
+      setSearchTime(searchTime);
+    }
+    clearLinked();
+    setHasCompletedResponse(false);
+    setPendingPage(page);
+    if (baseQuery !== query) {
+      setResults([]);
+      setTotalResults(0);
+      setBaseQuery("");
+      if (savedKey) localStorage.removeItem(savedKey);
+    }
     setRetryPage(null);
 
     try {
       const data = await performSearch(searchFields, operator, page, PAGE_SIZE);
       if (attempt !== searchAttempt.current) return;
+      if (!Array.isArray(data.results) || !Number.isInteger(data.total) || data.total < 0 || (data.total === 0 && data.partial)) throw new Error("Incomplete search response");
+      const linked = data.search_id && data.state && data.counts && data.stage !== undefined ? data as SearchResponse & LinkedProgress : undefined;
+      if (linked) remember(linked, page);
+      setHasCompletedResponse(!data.partial);
       setActiveRefinements([]);
       setIsRefinedView(false);
       setPartial(data.partial === true);
@@ -214,7 +264,7 @@ export default function SearchPage() {
       setIsDuplicateSearch(data.is_duplicate || false);
 
       // Trigger festive blast for successful searches
-      if (data.results && data.results.length > 0) {
+      if (page === 1 && data.results && data.results.length > 0) {
         triggerFestiveQuickBlast();
       }
 
@@ -247,8 +297,10 @@ export default function SearchPage() {
         timestamp: Date.now(),
         partial: data.partial === true,
         page,
+        linked,
       };
-      localStorage.setItem(LAST_SEARCH_KEY, JSON.stringify(lastSearchData));
+      try { if (savedKey) localStorage.setItem(savedKey, JSON.stringify(lastSearchData)); } catch { /* Storage can be full while search still succeeds. */ }
+      if (navigating) focusResults();
 
       setCurrentPage(page);
     } catch (error) {
@@ -262,7 +314,7 @@ export default function SearchPage() {
         setIsDuplicateSearch(false);
         setCurrentPage(1);
         setBaseQuery("");
-        localStorage.removeItem(LAST_SEARCH_KEY);
+        if (savedKey) localStorage.removeItem(savedKey);
       }
       if (error instanceof ApiError && error.status === 429) {
         // Distinguish the daily-limit 429 (carries daily_search_limit) from
@@ -283,12 +335,16 @@ export default function SearchPage() {
           setRetryPage(null);
         }
       }
+    } finally {
+      if (attempt === searchAttempt.current) setPendingPage(null);
     }
   };
 
   const handleRefine = async () => {
     if (!token || activeRefinements.length === 0) return;
 
+    if (pendingPage || linkedPending || loading) return;
+    const attempt = ++searchAttempt.current;
     setIsRefining(true);
     try {
       const data = await searchService.refineSearch(
@@ -303,6 +359,9 @@ export default function SearchPage() {
         token
       );
 
+      if (attempt !== searchAttempt.current) return;
+      clearLinked();
+      setHasCompletedResponse(true);
       setResults(data.results || []);
       setTotalResults(data.total || 0);
       setSearchTime(data.took_ms || 0);
@@ -395,13 +454,13 @@ export default function SearchPage() {
 
   const handleNextPage = () => {
     if (currentPage < totalPages) {
-      executeSearch(currentPage + 1);
+      executeSearch(currentPage + 1, true);
     }
   };
 
   const handlePrevPage = () => {
     if (currentPage > 1) {
-      executeSearch(currentPage - 1);
+      executeSearch(currentPage - 1, true);
     }
   };
 
@@ -419,7 +478,7 @@ export default function SearchPage() {
   const searchesRemaining = searchLimit - searchesUsed;
   const totalPages = Math.ceil(totalResults / PAGE_SIZE);
   const startIndex = (currentPage - 1) * PAGE_SIZE;
-  const endIndex = Math.min(startIndex + PAGE_SIZE, totalResults);
+  const endIndex = Math.min(startIndex + results.length, totalResults);
 
   return (
     <div className="min-h-screen bg-[#040f25] p-3 pb-24 md:pb-6">
@@ -652,7 +711,7 @@ export default function SearchPage() {
           <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-sky-900/50 pt-4">
             <Button
               onClick={() => executeSearch(retryPage ?? 1)}
-              disabled={loading || searchesUsed >= searchLimit}
+              disabled={loading || pendingPage !== null || linkedPending !== null || searchesUsed >= searchLimit}
               className="h-11 flex-1 border-none bg-sky-500 px-8 text-slate-950 transition-colors hover:bg-sky-400 sm:flex-none"
             >
               {loading ? (
@@ -678,6 +737,19 @@ export default function SearchPage() {
           </div>
         </div>
 
+        <div ref={resultTop} tabIndex={-1} className="scroll-mt-3 outline-none" aria-label="Search results" />
+        {view ? (
+          <LinkedProgressPanel progress={view.data} interrupted={view.interrupted} page={retryPage ?? undefined}
+            onRetry={view.expired || view.data.state === "failed" ? () => void executeSearch(1) :
+              view.interrupted || view.data.state === "paused" ? () => {
+                const target = retryPage ?? view.page;
+                void loadLinked(target, view.data.state === "paused").then(ok => { if (ok) setRetryPage(null); });
+              } : undefined} />
+        ) : retryPage !== null ? (
+          <LinkedProgressPanel interrupted page={retryPage} onRetry={() => void executeSearch(retryPage)} />
+        ) : loading && pendingPage === 1 && /^(mobile|alt):[^ ]+$/.test(formatSearchQuery(searchFields, operator)) ? (
+          <LinkedProgressPanel />
+        ) : null}
         {/* Results - Compact */}
         {totalResults > 0 && (
           <>
@@ -725,6 +797,7 @@ export default function SearchPage() {
 
             <div className="mt-3">
               <Pagination
+                loadingPage={linkedPending ?? pendingPage}
                 currentPage={currentPage}
                 totalPages={totalPages}
                 onPrevPage={handlePrevPage}
@@ -735,7 +808,7 @@ export default function SearchPage() {
         )}
 
         {/* No Results Message */}
-        {!loading && retryPage === null && baseQuery && totalResults === 0 && (
+        {!loading && !partial && (view ? view.data.state === "complete" : hasCompletedResponse) && retryPage === null && baseQuery && totalResults === 0 && (
           <div className="bg-[#081a35] p-12 rounded-lg border border-gray-700 text-center">
             <SearchIcon className="h-16 w-16 mx-auto mb-4 text-gray-600" />
             <h3 className="text-xl font-semibold text-white mb-2">

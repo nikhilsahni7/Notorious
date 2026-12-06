@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import { groupNames } from "./LinkedProgressPanel";
 import { Person } from "@/types/person";
 import { Check, Copy } from "lucide-react";
 import { PersonTableRow } from "./PersonTableRow";
@@ -48,13 +50,16 @@ export function ResultsTable({
           <TableHeader />
           <div className="space-y-2">
             {results.map((person, index) => (
+              <Fragment key={`${person.oid}-${index}`}>
+              {person.relation_level !== undefined && (index === 0 || results[index - 1].relation_level !== person.relation_level) &&
+                <h4 className="pt-3 pb-1 text-sm font-medium text-sky-200">{groupNames[person.relation_level]}</h4>}
               <PersonTableRow
-                key={`${person.id}-${person.mobile}-${index}`}
                 person={person}
                 index={index}
                 isCopied={copiedIndex === index}
                 onCopy={onCopy}
               />
+              </Fragment>
             ))}
           </div>
         </div>

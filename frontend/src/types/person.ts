@@ -10,6 +10,7 @@ export interface SearchFields {
 }
 
 export interface Person {
+  relation_level?: number;
   mobile: string;
   name: string;
   fname: string;

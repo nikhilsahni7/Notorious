@@ -9,6 +9,7 @@ interface User {
   email: string;
   name: string;
   phone?: string;
+  region?: string;
   role: string;
   daily_search_limit: number;
   searches_used_today: number;

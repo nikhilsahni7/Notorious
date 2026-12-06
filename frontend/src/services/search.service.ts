@@ -8,6 +8,7 @@ import {
 } from "@/types/person";
 
 export interface SearchRequest {
+  progressive?: boolean;
   query: string;
   fields: string[];
   and_or: SearchOperator;
@@ -15,7 +16,14 @@ export interface SearchRequest {
   from: number;
 }
 
-export interface SearchResponse {
+export interface LinkedProgress {
+  search_id: string;
+  state: "running" | "paused" | "complete" | "failed";
+  stage: number;
+  counts: number[];
+}
+
+export interface SearchResponse extends Partial<LinkedProgress> {
   partial?: boolean;
   total: number;
   results: Person[];
@@ -36,6 +44,12 @@ export interface SearchHistoryItem {
 }
 
 export const searchService = {
+  linkedPage(id: string, page: number, size: number, token: string, resume = false, signal?: AbortSignal) {
+    const path = API_CONFIG.ENDPOINTS.SEARCH.BASE + "/sessions/" + encodeURIComponent(id);
+    return apiRequest<SearchResponse & LinkedProgress>(path + (resume ? "/continue" : "") +
+      `?from=${(page - 1) * size}&size=${size}`, {method: resume ? "POST" : "GET", token, signal});
+  },
+
   search: async (
     data: SearchRequest,
     token: string
