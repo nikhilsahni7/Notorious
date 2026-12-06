@@ -34,6 +34,7 @@ import {
 } from "@/utils/clipboard";
 import {
   AlertCircle,
+  GitBranch,
   Bell,
   Download,
   History,
@@ -632,6 +633,10 @@ export default function SearchPage() {
           </div>
         </div>
 
+        <aside className="mb-2 flex items-start gap-3 rounded-xl border border-sky-700/70 bg-[#0c233c] px-4 py-3 text-sm text-sky-100">
+          <GitBranch aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-cyan-300" />
+          <p><strong className="mr-2 text-white">New data added</strong> Phone searches now include more records. Direct matches appear first. Linked records appear as they’re found, so the full search may take longer.</p>
+        </aside>
         <div className="mb-3 flex items-start gap-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
           <p><span className="text-amber-300">Data update:</span> 50% of Rajasthan and Maharashtra data has been uploaded.</p>
@@ -788,6 +793,8 @@ export default function SearchPage() {
             </div>
 
             <ResultsTable
+              counts={view?.data.counts}
+              searchedPhone={baseQuery.replace(/^(mobile|alt):/i, "")}
               results={results}
               copiedIndex={copiedIndex}
               onCopy={handleCopy}

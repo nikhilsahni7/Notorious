@@ -2,6 +2,7 @@ import { Person } from "@/types/person";
 import { Check, Copy, MapPin } from "lucide-react";
 
 interface PersonTableRowProps {
+  readonly searchedPhone?: string;
   readonly person: Person;
   readonly index: number;
   readonly isCopied: boolean;
@@ -40,11 +41,17 @@ function AddressMapLink({ address, label }: { address: string | undefined; label
 }
 
 export function PersonTableRow({
-  person,
+  person, searchedPhone,
   index,
   isCopied,
   onCopy,
 }: PersonTableRowProps) {
+  const phoneCell = (value: string) => {
+    const normalize = (phone: string) => phone.trim().replace(/^(?:\+?91[ -]?)(?=[6-9]\d{9}$)/, "");
+    return value && searchedPhone && normalize(value) === normalize(searchedPhone)
+      ? <mark className="rounded bg-cyan-950/80 px-1 py-0.5 text-cyan-100">{value}</mark>
+      : value || "-";
+  };
   return (
     <>
       {/* Mobile Card View */}
@@ -103,7 +110,7 @@ export function PersonTableRow({
                 Mobile
               </div>
               <div className="text-xs text-white break-all">
-                {person.mobile || "-"}
+                {phoneCell(person.mobile)}
               </div>
             </div>
             <div className="bg-[#20517f]/20 border border-[#20517f] rounded p-2 text-center flex flex-col justify-center">
@@ -111,7 +118,7 @@ export function PersonTableRow({
                 Alt Phone
               </div>
               <div className="text-xs text-white break-all">
-                {person.alt || "-"}
+                {phoneCell(person.alt)}
               </div>
             </div>
             <div className={`rounded p-2 text-center flex flex-col justify-center transition-all ${person.email ? 'bg-orange-500/10 border border-orange-500/30 text-orange-400' : 'bg-white/5 border border-white/10 text-white/40'}`}>
@@ -174,12 +181,12 @@ export function PersonTableRow({
 
       {/* Mobile */}
       <div className="col-span-1 bg-[#17608b] text-white p-2 flex items-center justify-center overflow-hidden min-w-0">
-        <div className="text-[11px] break-all w-full text-center overflow-hidden">{person.mobile || "-"}</div>
+        <div className="text-[11px] break-all w-full text-center overflow-hidden">{phoneCell(person.mobile)}</div>
       </div>
 
       {/* Alt Phone */}
       <div className="col-span-1 bg-[#20517f] text-white p-2 flex items-center justify-center overflow-hidden min-w-0">
-        <div className="text-[11px] break-all w-full text-center overflow-hidden">{person.alt || "-"}</div>
+        <div className="text-[11px] break-all w-full text-center overflow-hidden">{phoneCell(person.alt)}</div>
       </div>
 
       {/* Email */}

@@ -1,8 +1,7 @@
-import { Check, CircleDashed, Layers, LoaderCircle, RotateCcw } from "lucide-react";
+import { Check, Circle, Layers, GitBranch, RotateCcw } from "lucide-react";
 import type { LinkedProgress } from "@/services/search.service";
 
-export const groupNames = ["Direct matches", "Related records 1 · Master ID", "Related records 2 · Linked phone", "Related records 3 · Linked master ID", "Related records · Exact details"];
-const steps = ["Direct matches", "Master IDs", "Linked phones", "Linked master IDs", "Exact details"];
+import { linkedStages } from "./linkedStages";
 
 interface Props {
   progress?: LinkedProgress;
@@ -16,30 +15,38 @@ export function LinkedProgressPanel({ progress, interrupted, page, onRetry }: Pr
   const complete = progress?.state === "complete";
   const stopped = interrupted || progress?.state === "failed";
   const title = stopped ? "Search interrupted" : paused ? "Linked search paused" : complete ? "Linked search complete" :
-    progress && progress.stage > 0 ? "Checking linked records" : "Looking for direct matches";
+    linkedStages[progress?.stage ?? 0]?.title ?? "Checking linked records";
   const subtitle = stopped ? (page && page > 1 ? `Page ${page} hasn’t loaded. Your current page is still available.` : "The search ended before all matches could be confirmed. Try again to check this search.") :
     paused ? "Your confirmed matches are ready. Continue from the last batch to check for more." :
-    complete ? null : progress ? "You can browse confirmed matches while the search continues." : "Checking the mobile and alternate number fields.";
+    complete ? null : progress ? "You can browse the matches found so far." : "Checking the mobile and alternate number fields.";
   return <section aria-label="Search progress" className="mb-3 rounded-xl border border-sky-800/60 bg-[#0a1c38] px-4 py-4 md:px-5">
     <div className="flex flex-wrap items-center gap-3">
       <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sky-400/10 text-sky-300">
-        {complete ? <Check size={18}/> : stopped || paused ? <Layers size={18}/> : <LoaderCircle size={18} className="motion-safe:animate-spin"/>}
+        {complete ? <Check size={18}/> : stopped || paused ? <Layers size={18}/> : <GitBranch size={18}/>}
       </div>
       <div role="status" className="min-w-0 flex-1">
-        <h3 className="text-sm font-semibold text-white">{title}</h3>
+        <h3 className="text-base font-semibold text-white">{title}</h3>
         {subtitle && <p className="mt-1 text-sm text-slate-300">{subtitle}</p>}
       </div>
       {onRetry && <button type="button" onClick={onRetry} className="flex min-h-10 items-center gap-2 rounded-lg border border-sky-700 px-3 text-sm text-sky-200 hover:bg-sky-900/60"><RotateCcw size={14}/>{paused && !stopped ? "Continue search" : "Try again"}</button>}
     </div>
-    {progress && <ol className="mt-4 grid grid-cols-2 gap-2 border-t border-sky-900/60 pt-3 md:grid-cols-4">
-      {steps.slice(0, progress.stage === 4 ? 5 : 4).map((name, i) => {
-        const count = progress.counts[i] || 0;
-        const active = i === progress.stage && !complete && !paused && !stopped;
-        const done = i < progress.stage || complete;
-        const Icon = done ? Check : active ? LoaderCircle : CircleDashed;
-        return <li key={name} className={`flex items-center gap-2 text-xs ${active ? "text-sky-300" : done ? "text-slate-200" : "text-slate-400"}`}>
-          <Icon aria-hidden size={14} className={active ? "motion-safe:animate-spin" : ""}/>
-          <span>{name}</span>{(done || count > 0) && <span className="font-mono tabular-nums text-slate-400">{count.toLocaleString()}</span>}
+    {(progress || !stopped) && <ol aria-label="Linked search stages" className="mt-4 grid gap-y-3 border-t border-sky-900/60 pt-4 sm:grid-flow-col sm:auto-cols-fr">
+      {linkedStages.slice(0, progress?.stage === 4 ? 5 : 4).map(({name}, i, stages) => {
+        const stage = progress?.stage ?? 0;
+        const count = progress?.counts[i] ?? 0;
+        const active = i === stage && !complete && !paused && !stopped;
+        const done = complete || i < stage;
+        return <li key={name} aria-current={active ? "step" : undefined} className="flex items-center gap-3 sm:block">
+          <div className="flex items-center">
+            <span className={`relative grid h-5 w-5 shrink-0 place-items-center rounded-full border ${active || done ? "border-cyan-400 bg-cyan-950 text-cyan-200" : "border-slate-600 text-slate-500"}`}>
+              {active && <span aria-hidden className="absolute inset-0 rounded-full border border-cyan-300 motion-safe:animate-ping"/>}
+              {done ? <Check aria-hidden size={12}/> : <Circle aria-hidden size={6} fill="currentColor"/>}
+            </span>
+            {i < stages.length-1 && <span aria-hidden className={`hidden h-px flex-1 sm:block ${done ? "bg-cyan-600" : "bg-slate-700"}`}/>}
+          </div>
+          <span className={`flex items-baseline gap-2 text-xs sm:mt-2 ${active || done ? "text-slate-100" : "text-slate-400"}`}>{name}
+            {(count > 0 || done) && <span className="tabular-nums text-slate-400">{count.toLocaleString()}</span>}
+          </span>
         </li>;
       })}
     </ol>}
