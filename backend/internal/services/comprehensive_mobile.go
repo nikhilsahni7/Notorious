@@ -190,15 +190,28 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(parent context.Context, nu
 	ranks := make(map[mobileHitKey]int)
 	pageDocs := make(map[mobileHitKey]Document)
 	result := &SearchResponse{}
+	compare := func(a, b mobileHitKey) int {
+		return cmp.Or(cmp.Compare(ranks[a], ranks[b]), strings.Compare(a.index, b.index), strings.Compare(a.id, b.id))
+	}
+	// Keep the actual first page in result order. The index returns hits in
+	// _doc order, so its first N hits need not be the page shown to the user.
+	var firstPage []mobileHitKey
+	discoveryCtx := ctx
+	if from > 0 {
+		// Leave time within the existing deadline to hydrate a later page.
+		var cancelDiscovery context.CancelFunc
+		discoveryCtx, cancelDiscovery = context.WithTimeout(ctx, 23*time.Second)
+		defer cancelDiscovery()
+	}
 	scan := func(rank int, clauses []mobileClause, fields []string, collect func(Document)) error {
-		cacheDocs := len(pageDocs) < size
+		cacheDocs := len(firstPage) < size || rank == ranks[firstPage[len(firstPage)-1]]
 		var source any = false
 		if cacheDocs {
 			source = true
 		} else if len(fields) > 0 {
 			source = fields
 		}
-		took, err := s.scanMobileBatch(ctx, region, clauses, source, func(hit opensearchapi.SearchHit) error {
+		took, err := s.scanMobileBatch(discoveryCtx, region, clauses, source, func(hit opensearchapi.SearchHit) error {
 			key := mobileHitKey{hit.Index, hit.ID}
 			if key.index == "" || key.id == "" {
 				return errors.New("missing OpenSearch record identity")
@@ -207,15 +220,25 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(parent context.Context, nu
 				return nil
 			}
 			ranks[key] = rank
-			if collect != nil || (cacheDocs && len(pageDocs) < size) {
+			pos := size
+			if cacheDocs {
+				pos, _ = slices.BinarySearchFunc(firstPage, key, compare)
+			}
+			if collect != nil || pos < size {
 				var doc Document
 				if err := json.Unmarshal(hit.Source, &doc); err != nil {
+					delete(ranks, key)
 					return err
 				}
 				if collect != nil {
 					collect(doc)
 				}
-				if cacheDocs && len(pageDocs) < size {
+				if pos < size {
+					if len(firstPage) == size {
+						delete(pageDocs, firstPage[size-1])
+						firstPage = firstPage[:size-1]
+					}
+					firstPage = slices.Insert(firstPage, pos, key)
 					pageDocs[key] = doc
 				}
 			}
@@ -225,80 +248,94 @@ func (s *OpenSearchService) ComprehensiveMobileSearch(parent context.Context, nu
 		return err
 	}
 
-	seed := phoneLinkKey(number)
-	if seed == "" {
-		seed = number
-	}
-	firstIDs, linkedIDs, phones := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	collectPhones := func(doc Document) {
-		for _, value := range []string{doc.Mobile, doc.Alt} {
-			if key := phoneLinkKey(value); key != "" && key != seed {
-				phones[key] = true
+	discover := func() error {
+		seed := phoneLinkKey(number)
+		if seed == "" {
+			seed = number
+		}
+		firstIDs, linkedIDs, phones := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		collectPhones := func(doc Document) {
+			for _, value := range []string{doc.Mobile, doc.Alt} {
+				if key := phoneLinkKey(value); key != "" && key != seed {
+					phones[key] = true
+				}
 			}
 		}
-	}
-	type identity struct{ name, father, address string }
-	fallbacks := make(map[identity]bool)
-	err := scan(0, phoneLinkTerms([]string{seed}), []string{"id", "mobile", "alt", "name", "fname", "address"}, func(doc Document) {
-		if id := mobileMasterKey(doc.ID); id != "" {
-			firstIDs[id] = true
-			fallbacks = nil
-		} else if fallbacks != nil && doc.Name != "" && doc.Fname != "" && doc.Address != "" {
-			fallbacks[identity{doc.Name, doc.Fname, doc.Address}] = true
-		}
-		collectPhones(doc)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("direct phone matches: %w", err)
-	}
-	for keys := range slices.Chunk(slices.Sorted(maps.Keys(firstIDs)), mobileBatchSize) {
-		if err := scan(1, mobileMasterTerms(keys), []string{"mobile", "alt"}, collectPhones); err != nil {
-			return nil, fmt.Errorf("direct master IDs: %w", err)
-		}
-	}
-	for keys := range slices.Chunk(slices.Sorted(maps.Keys(phones)), mobileBatchSize) {
-		err := scan(2, phoneLinkTerms(keys), []string{"id"}, func(doc Document) {
-			if id := mobileMasterKey(doc.ID); id != "" && !firstIDs[id] {
-				linkedIDs[id] = true
+		type identity struct{ name, father, address string }
+		fallbacks := make(map[identity]bool)
+		err := scan(0, phoneLinkTerms([]string{seed}), []string{"id", "mobile", "alt", "name", "fname", "address"}, func(doc Document) {
+			if id := mobileMasterKey(doc.ID); id != "" {
+				firstIDs[id] = true
+				fallbacks = nil
+			} else if fallbacks != nil && doc.Name != "" && doc.Fname != "" && doc.Address != "" {
+				fallbacks[identity{doc.Name, doc.Fname, doc.Address}] = true
 			}
+			collectPhones(doc)
 		})
 		if err != nil {
-			return nil, fmt.Errorf("linked phones: %w", err)
+			return fmt.Errorf("direct phone matches: %w", err)
 		}
-	}
-	for keys := range slices.Chunk(slices.Sorted(maps.Keys(linkedIDs)), mobileBatchSize) {
-		if err := scan(3, mobileMasterTerms(keys), nil, nil); err != nil {
-			return nil, fmt.Errorf("linked phone master IDs: %w", err)
-		}
-	}
-	// Preserve the web search's exact identity fallback when neither phone
-	// step found a usable master ID. All three keyword fields must match.
-	if len(firstIDs) == 0 && len(linkedIDs) == 0 {
-		for group := range slices.Chunk(slices.Collect(maps.Keys(fallbacks)), mobileBatchSize) {
-			var clauses []mobileClause
-			for _, person := range group {
-				clauses = append(clauses, mobileClause{"bool": mobileClause{"filter": []mobileClause{
-					{"term": mobileClause{"name.keyword": person.name}},
-					{"term": mobileClause{"fname.keyword": person.father}},
-					{"term": mobileClause{"address.keyword": person.address}},
-				}}})
-			}
-			if err := scan(4, clauses, nil, nil); err != nil {
-				return nil, fmt.Errorf("exact identity fallback: %w", err)
+		for keys := range slices.Chunk(slices.Sorted(maps.Keys(firstIDs)), mobileBatchSize) {
+			if err := scan(1, mobileMasterTerms(keys), []string{"mobile", "alt"}, collectPhones); err != nil {
+				return fmt.Errorf("direct master IDs: %w", err)
 			}
 		}
+		for keys := range slices.Chunk(slices.Sorted(maps.Keys(phones)), mobileBatchSize) {
+			err := scan(2, phoneLinkTerms(keys), []string{"id"}, func(doc Document) {
+				if id := mobileMasterKey(doc.ID); id != "" && !firstIDs[id] {
+					linkedIDs[id] = true
+				}
+			})
+			if err != nil {
+				return fmt.Errorf("linked phones: %w", err)
+			}
+		}
+		for keys := range slices.Chunk(slices.Sorted(maps.Keys(linkedIDs)), mobileBatchSize) {
+			if err := scan(3, mobileMasterTerms(keys), nil, nil); err != nil {
+				return fmt.Errorf("linked phone master IDs: %w", err)
+			}
+		}
+		// Preserve the web search's exact identity fallback when neither phone
+		// step found a usable master ID. All three keyword fields must match.
+		if len(firstIDs) == 0 && len(linkedIDs) == 0 {
+			for group := range slices.Chunk(slices.Collect(maps.Keys(fallbacks)), mobileBatchSize) {
+				var clauses []mobileClause
+				for _, person := range group {
+					clauses = append(clauses, mobileClause{"bool": mobileClause{"filter": []mobileClause{
+						{"term": mobileClause{"name.keyword": person.name}},
+						{"term": mobileClause{"fname.keyword": person.father}},
+						{"term": mobileClause{"address.keyword": person.address}},
+					}}})
+				}
+				if err := scan(4, clauses, nil, nil); err != nil {
+					return fmt.Errorf("exact identity fallback: %w", err)
+				}
+			}
+		}
+		return nil
+	}
+	if err := discover(); err != nil {
+		if parent.Err() != nil || len(ranks) == 0 {
+			return nil, err
+		}
+		log.Printf("Mobile search returning %d confirmed records after incomplete discovery: %v", len(ranks), err)
+		result.Partial = true
 	}
 
 	result.Hits.Total.Value = len(ranks)
 	from = max(0, from)
 	if from >= len(ranks) {
+		if result.Partial {
+			return nil, errors.New("requested page has no confirmed matches yet")
+		}
 		return result, nil
 	}
-	keys := slices.Collect(maps.Keys(ranks))
-	slices.SortFunc(keys, func(a, b mobileHitKey) int {
-		return cmp.Or(cmp.Compare(ranks[a], ranks[b]), strings.Compare(a.index, b.index), strings.Compare(a.id, b.id))
-	})
-	page := keys[from : from+min(size, len(keys)-from)]
+	page := firstPage
+	if from > 0 {
+		keys := slices.Collect(maps.Keys(ranks))
+		slices.SortFunc(keys, compare)
+		page = keys[from : from+min(size, len(keys)-from)]
+	}
 	// Only fetch page records that weren't retained during traversal. Match
 	// both index and document ID, and apply the user's region here too.
 	missing := make(map[string][]string)

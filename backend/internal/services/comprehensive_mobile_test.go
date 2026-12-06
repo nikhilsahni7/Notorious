@@ -214,7 +214,7 @@ func TestComprehensiveMobileSearchUsesExactFallback(t *testing.T) {
 	}
 }
 
-func TestMobileSearchCompletesScrollOrFails(t *testing.T) {
+func TestMobileSearchPreservesConfirmedScrollPages(t *testing.T) {
 	for _, failure := range []string{"", "timeout", "failed shard", "short page"} {
 		t.Run("scroll "+failure, func(t *testing.T) {
 			step := 0
@@ -285,12 +285,65 @@ func TestMobileSearchCompletesScrollOrFails(t *testing.T) {
 			if failure == "" {
 				wantSteps = 5
 			}
-			if step != wantSteps || (err == nil) != (failure == "") {
+			if step != wantSteps || err != nil {
 				t.Fatalf("steps=%d err=%v", step, err)
 			}
-			if err == nil && (res.Hits.Total.Value != 508 || len(res.Hits.Hits) != 50 || res.Took != 4) {
+			wantHits, wantTook := 508, 4
+			if failure != "" {
+				wantHits, wantTook = 256, 3
+			}
+			if res.Partial != (failure != "") || res.Hits.Total.Value != wantHits || len(res.Hits.Hits) != 50 || res.Took != wantTook {
 				t.Fatalf("incomplete scroll result: %+v", res)
 			}
 		})
+	}
+}
+
+func TestMobileSearchExpansionFailurePreservesStablePage(t *testing.T) {
+	for _, from := range []int{0, 4} {
+		t.Run(fmt.Sprintf("from %d", from), func(t *testing.T) {
+			calls := 0
+			svc := mobileTestService(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				var hits []mobileClause
+				switch calls {
+				case 1:
+					// Deliberately return reverse document order, as a real _doc scan can.
+					for n := 99; n >= 0; n-- {
+						id := fmt.Sprintf("%03d", n)
+						hits = append(hits, mobileClause{"_index": "i", "_id": id, "_source": Document{OID: id, Alt: "8000000002"}})
+					}
+				case 2:
+					return nil, context.DeadlineExceeded
+				case 3:
+					if from == 0 {
+						t.Fatal("first page needed a fetch after expansion timed out")
+					}
+					for n := from; n < from+2; n++ {
+						id := fmt.Sprintf("%03d", n)
+						hits = append(hits, mobileClause{"_index": "i", "_id": id, "_source": Document{OID: id, Alt: "8000000002"}})
+					}
+				default:
+					t.Fatal("unexpected search call")
+				}
+				return mobileReply(t, mobileClause{"hits": mobileClause{"total": mobileClause{"value": len(hits), "relation": "eq"}, "hits": hits}}), nil
+			})
+			res, err := svc.ComprehensiveMobileSearch(context.Background(), "9000000001", from, 2, "delhi-ncr")
+			if err != nil || !res.Partial || res.Hits.Total.Value != 100 || len(res.Hits.Hits) != 2 {
+				t.Fatalf("res=%+v err=%v", res, err)
+			}
+			for i, hit := range res.Hits.Hits {
+				if hit.Source.OID != fmt.Sprintf("%03d", from+i) {
+					t.Fatalf("wrong page: %+v", res)
+				}
+			}
+		})
+	}
+}
+
+func TestMobileSearchFailureBeforeAnyHits(t *testing.T) {
+	svc := mobileTestService(t, func(*http.Request) (*http.Response, error) { return nil, context.DeadlineExceeded })
+	if result, err := svc.ComprehensiveMobileSearch(context.Background(), "9000000001", 0, 50, "delhi-ncr"); err == nil || result != nil {
+		t.Fatalf("failed lookup reported results: %+v, %v", result, err)
 	}
 }

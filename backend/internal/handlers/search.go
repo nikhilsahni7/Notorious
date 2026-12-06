@@ -184,7 +184,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		response, searchErr = h.openSearchService.ComprehensiveMobileSearch(c.Request.Context(), mobileNumber, req.From, req.Size, user.Region)
 		if searchErr != nil {
 			log.Printf("Mobile search failed: %v", searchErr)
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Could not complete the linked-record search. Please retry."})
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "SEARCH_UNAVAILABLE", "error": "Search is temporarily unavailable."})
 			return
 		}
 	} else {
@@ -297,6 +297,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
+		"partial":             response.Partial,
 		"total":               totalResults,
 		"results":             results,
 		"took_ms":             response.Took,
