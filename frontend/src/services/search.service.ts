@@ -52,12 +52,14 @@ export const searchService = {
 
   search: async (
     data: SearchRequest,
-    token: string
+    token: string,
+    signal?: AbortSignal
   ): Promise<SearchResponse> => {
     return apiRequest(API_CONFIG.ENDPOINTS.SEARCH.BASE, {
       method: "POST",
       body: JSON.stringify(data),
       token,
+      signal,
     });
   },
 
