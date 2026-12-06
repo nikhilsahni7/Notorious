@@ -18,7 +18,7 @@ import (
 	"github.com/google/uuid"
 )
 
-var mobileRegex = regexp.MustCompile(`^\d{10,}$`)
+var mobileRegex = regexp.MustCompile(`^(?:\d{10,}|\+91[ -]?[6-9]\d{9}|91[ -][6-9]\d{9})$`)
 
 // isMobileNumber checks if the query string looks like a mobile number
 func isMobileNumber(query string) bool {
@@ -116,6 +116,10 @@ func (h *SearchHandler) Search(c *gin.Context) {
 			}
 		}
 
+		if from := c.Query("from"); from != "" {
+			fmt.Sscanf(from, "%d", &req.From)
+		}
+
 		if operator := c.Query("operator"); operator != "" {
 			req.AndOr = operator
 		}
@@ -177,9 +181,10 @@ func (h *SearchHandler) Search(c *gin.Context) {
 	if isMobileSearch {
 		// Use comprehensive mobile search for better results
 		log.Printf("Using comprehensive mobile search for number: %s (original query: %s)", mobileNumber, req.Query)
-		response, searchErr = h.openSearchService.ComprehensiveMobileSearch(mobileNumber, req.Size, user.Region)
+		response, searchErr = h.openSearchService.ComprehensiveMobileSearch(c.Request.Context(), mobileNumber, req.From, req.Size, user.Region)
 		if searchErr != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": searchErr.Error()})
+			log.Printf("Mobile search failed: %v", searchErr)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Could not complete the linked-record search. Please retry."})
 			return
 		}
 	} else {

@@ -1,10 +1,14 @@
 package services
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/opensearch-project/opensearch-go/v3"
@@ -12,46 +16,281 @@ import (
 	"notorious-backend/internal/config"
 )
 
-// The comprehensive mobile search must expand through alternate numbers
-// discovered in the initial hits: the final query has to include master
-// IDs learned from the alternates hop, not just the direct hits.
-func TestComprehensiveMobileSearchExpandsAlternateIDs(t *testing.T) {
-	var mu sync.Mutex
-	var bodies []string
-	transport := mockTransport(func(r *http.Request) (*http.Response, error) {
-		raw, _ := io.ReadAll(r.Body)
-		body := string(raw)
-		mu.Lock()
-		bodies = append(bodies, body)
-		mu.Unlock()
-		var resp string
-		switch {
-		case strings.Contains(body, `"terms":{"mobile":["7777777777"]}`) || strings.Contains(body, `"terms":{"alt":["7777777777"]}`):
-			// Alternates hop: alt number resolves to a second master ID.
-			resp = `{"took":1,"hits":{"total":{"value":1,"relation":"eq"},"hits":[{"_score":1,"_source":{"id":"MASTER-TWO"}}]}}`
-		case strings.Contains(body, `"mobile"`):
-			// Direct hop: one doc carrying an alt number and MASTER-ONE.
-			resp = `{"took":1,"hits":{"total":{"value":1,"relation":"eq"},"hits":[{"_score":1,"_source":{"id":"MASTER-ONE","mobile":"9999999999","alt":"7777777777"}}]}}`
-		default:
-			// Comprehensive hop: echo one linked doc.
-			resp = `{"took":1,"hits":{"total":{"value":1,"relation":"eq"},"hits":[{"_score":2,"_source":{"id":"MASTER-TWO","mobile":"7777777777"}}]}}`
+func mobileTestService(t *testing.T, transport mockTransport) *OpenSearchService {
+	t.Helper()
+	client, err := opensearchapi.NewClient(opensearchapi.Config{Client: opensearch.Config{
+		Addresses: []string{"http://localhost:9200"}, Transport: transport,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &OpenSearchService{api: client, cfg: &config.Config{OpenSearchIndices: []string{"people-*"}}}
+}
+
+func mobileReply(t *testing.T, data any) *http.Response {
+	t.Helper()
+	body, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}
+}
+
+type mobileTestDoc struct {
+	index, id string
+	fields    map[string]string
+}
+
+// Evaluate just the keyword queries used by the web mobile path. Filtering
+// real fixtures exercises link discovery, page hydration and region scoping.
+type mobileTestClause struct {
+	Bool *struct {
+		Should []mobileTestClause
+		Filter []mobileTestClause
+	} `json:"bool"`
+	Terms map[string][]string
+	Term  map[string]string
+	IDs   *struct{ Values []string }
+}
+
+func (c mobileTestClause) matches(t *testing.T, doc mobileTestDoc) bool {
+	t.Helper()
+	value := func(field string) string {
+		if field == "_index" {
+			return doc.index
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(resp))}, nil
+		return doc.fields[strings.TrimSuffix(field, ".keyword")]
+	}
+	switch {
+	case c.Bool != nil:
+		for _, f := range c.Bool.Filter {
+			if !f.matches(t, doc) {
+				return false
+			}
+		}
+		for _, q := range c.Bool.Should {
+			if q.matches(t, doc) {
+				return true
+			}
+		}
+		return len(c.Bool.Should) == 0
+	case c.IDs != nil:
+		return slices.Contains(c.IDs.Values, doc.id)
+	case c.Term != nil:
+		for f, s := range c.Term {
+			return strings.EqualFold(value(f), s)
+		}
+	case c.Terms != nil:
+		for f, values := range c.Terms {
+			return slices.ContainsFunc(values, func(s string) bool { return strings.EqualFold(s, value(f)) })
+		}
+	}
+	t.Fatalf("unsupported clause: %+v", c)
+	return false
+}
+
+func mobileFixtureService(t *testing.T, docs []mobileTestDoc) *OpenSearchService {
+	t.Helper()
+	return mobileTestService(t, func(r *http.Request) (*http.Response, error) {
+		var req struct {
+			Query  mobileTestClause
+			Source any `json:"_source"`
+			Size   int
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if r.URL.Path != "/people-*/_search" || req.Query.Bool == nil || len(req.Query.Bool.Filter) == 0 {
+			t.Fatalf("expected a region-scoped index search, got %s %+v", r.URL.Path, req.Query)
+		}
+		var hits []map[string]any
+		for _, d := range docs {
+			if !req.Query.matches(t, d) {
+				continue
+			}
+			hit := map[string]any{"_index": d.index, "_id": d.id}
+			switch src := req.Source.(type) {
+			case bool:
+				if src {
+					hit["_source"] = d.fields
+				}
+			case []any:
+				fields := map[string]string{}
+				for _, f := range src {
+					k := f.(string)
+					fields[k] = d.fields[k]
+				}
+				hit["_source"] = fields
+			}
+			hits = append(hits, hit)
+		}
+		return mobileReply(t, map[string]any{"took": 1, "hits": map[string]any{"total": map[string]any{"value": len(hits), "relation": "eq"}, "hits": hits[:min(len(hits), req.Size)]}}), nil
 	})
-	client, err := opensearchapi.NewClient(opensearchapi.Config{Client: opensearch.Config{Addresses: []string{"http://localhost:9200"}, Transport: transport}})
+}
+
+func TestComprehensiveMobileSearchFollowsMasterAndAlternateLinks(t *testing.T) {
+	// Seed matches alt in row b. The shared master ID is the only route
+	// to c, its alternate is the only route to d, and d's ID leads to f.
+	const seed, other, viaMaster, extra = "9000000001", "8000000002", "7000000003", "6000000004"
+	row := func(index, oid, mobile, alt, id, region string) mobileTestDoc {
+		return mobileTestDoc{index, oid, map[string]string{"oid": index + oid, "mobile": mobile, "alt": alt, "id": id, "region": region, "email": "fixture@example.invalid"}}
+	}
+	docs := []mobileTestDoc{
+		row("i", "b", other, "+91 "+seed, "111111111111M", "delhi-ncr"),
+		row("i", "a", seed, "", "xxxxxxx1234", "delhi-ncr"),
+		row("i", "c", "", "+91-"+viaMaster, " 111111111111A ", "delhi-ncr"),
+		row("i", "d", " "+viaMaster+" ", extra, "SECOND-ID", "delhi-ncr"),
+		row("i", "e", "", other, "", "delhi-ncr"),
+		row("j", "e", "", other, "", "delhi-ncr"), // Same _id in a second index.
+		row("i", "f", "", "", "second-id", "delhi-ncr"),
+		row("i", "masked", "", "", "xxxxxxx1234", "delhi-ncr"),
+		row("i", "prefix", "", "", "SECOND-ID2", "delhi-ncr"),
+		row("i", "third-phone", extra, "", "", "delhi-ncr"),
+		row("i", "outside", "", viaMaster, "OUTSIDE-ID", "pan-india"),
+		row("i", "outside-link", "", "", "OUTSIDE-ID", "delhi-ncr"),
+	}
+	svc := mobileFixtureService(t, docs)
+	want := []string{"ia", "ib", "ic", "id", "ie", "je", "if"}
+	for _, size := range []int{50, 2} {
+		var got []string
+		for from := 0; from < len(want)+size; from += size {
+			res, err := svc.ComprehensiveMobileSearch(context.Background(), "+91"+seed, from, size, "delhi-ncr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Hits.Total.Value != len(want) || len(res.Hits.Hits) != min(size, max(0, len(want)-from)) {
+				t.Fatalf("size %d offset %d: %+v", size, from, res)
+			}
+			for _, hit := range res.Hits.Hits {
+				got = append(got, hit.Source.OID)
+				if hit.Source.Email == "" {
+					t.Fatal("page served a discovery-only projection")
+				}
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}
+
+func TestComprehensiveMobileSearchProcessesAllAlternateBatches(t *testing.T) {
+	const seed = "9000000000"
+	var docs []mobileTestDoc
+	for i := 0; i < mobileBatchSize+1; i++ {
+		alt := fmt.Sprintf("800000%04d", i)
+		for j, pair := range [][2]string{{seed, alt}, {alt, ""}} {
+			id := fmt.Sprintf("%03d-%d", i, j)
+			fields := map[string]string{"region": "delhi-ncr", "mobile": pair[0], "alt": pair[1], "oid": id}
+			if j == 1 && i == mobileBatchSize {
+				fields["id"] = "LAST-FAMILY"
+			}
+			docs = append(docs, mobileTestDoc{"i", id, fields})
+		}
+	}
+	docs = append(docs, mobileTestDoc{"i", "tail", map[string]string{"id": "LAST-FAMILY", "oid": "tail", "region": "delhi-ncr"}})
+	res, err := mobileFixtureService(t, docs).ComprehensiveMobileSearch(context.Background(), seed, len(docs)-1, 1, "delhi-ncr")
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := &OpenSearchService{api: client, cfg: &config.Config{OpenSearchIndices: []string{"people"}}}
-	result, err := svc.ComprehensiveMobileSearch("9999999999", 50, "pan-india")
-	if err != nil {
-		t.Fatal(err)
+	if res.Hits.Total.Value != len(docs) || len(res.Hits.Hits) != 1 || res.Hits.Hits[0].Source.OID != "tail" {
+		t.Fatalf("missing last alternate family: %+v", res)
 	}
-	if result.Hits.Total.Value != 1 {
-		t.Fatalf("unexpected total: %+v", result.Hits.Total)
+}
+
+func TestComprehensiveMobileSearchUsesExactFallback(t *testing.T) {
+	const seed = "9000000001"
+	var docs []mobileTestDoc
+	for i, name := range []string{"Two Words", "Two Words", "Two"} {
+		d := mobileTestDoc{"i", fmt.Sprint(i), map[string]string{"name": name, "fname": "Other Parent", "address": "Some Street", "region": "delhi-ncr", "oid": fmt.Sprint(i)}}
+		if i == 0 {
+			d.fields["mobile"] = seed
+		}
+		docs = append(docs, d)
 	}
-	joined := strings.Join(bodies, "\n")
-	if !strings.Contains(strings.ToLower(joined), "master-two") {
-		t.Fatalf("comprehensive query missing alternates-hop master ID: %v", bodies)
+	res, err := mobileFixtureService(t, docs).ComprehensiveMobileSearch(context.Background(), seed, 0, 50, "delhi-ncr")
+	if err != nil || res.Hits.Total.Value != 2 {
+		t.Fatalf("result=%+v err=%v", res, err)
+	}
+}
+
+func TestMobileSearchCompletesScrollOrFails(t *testing.T) {
+	for _, failure := range []string{"", "timeout", "failed shard", "short page"} {
+		t.Run("scroll "+failure, func(t *testing.T) {
+			step := 0
+			svc := mobileTestService(t, func(r *http.Request) (*http.Response, error) {
+				step++
+				rows := func(start, end int) []mobileClause {
+					var hits []mobileClause
+					for i := start; i < end; i++ {
+						id := fmt.Sprintf("%04d", i)
+						doc := mobileClause{"oid": id}
+						if i == 506 {
+							doc["alt"] = "8000000002"
+						}
+						hits = append(hits, mobileClause{"_id": id, "_index": "people", "_source": doc})
+					}
+					return hits
+				}
+				reply := mobileClause{"took": 1}
+				total := 507
+				var hits []mobileClause
+				switch step {
+				case 1:
+					hits = rows(0, 256)
+					if r.URL.Query().Has("scroll") {
+						t.Fatal("ordinary search opened scroll")
+					}
+				case 2:
+					hits = rows(0, 256)
+					if !r.URL.Query().Has("scroll") {
+						t.Fatal("overflow did not open scroll")
+					}
+					reply["_scroll_id"] = "first"
+				case 3:
+					if r.Method != "POST" || r.URL.Path != "/_search/scroll" {
+						t.Fatal(r.URL)
+					}
+					reply["_scroll_id"] = "last"
+					hits = rows(256, 507)
+					switch failure {
+					case "timeout":
+						reply["timed_out"] = true
+					case "failed shard":
+						reply["_shards"] = mobileClause{"failed": 1}
+					case "short page":
+						hits = nil
+					}
+				case 4:
+					raw, _ := io.ReadAll(r.Body)
+					if r.Method != "DELETE" || !strings.Contains(string(raw), "last") {
+						t.Fatalf("scroll cleanup: %s %s", r.Method, raw)
+					}
+					return mobileReply(t, mobileClause{"succeeded": true}), nil
+				case 5:
+					raw, _ := io.ReadAll(r.Body)
+					if !strings.Contains(string(raw), "8000000002") {
+						t.Fatal("missed alternate on last scroll page")
+					}
+					hits = rows(507, 508)
+					total = 1
+				default:
+					t.Fatalf("unexpected request %d", step)
+				}
+				reply["hits"] = mobileClause{"total": mobileClause{"value": total, "relation": "eq"}, "hits": hits}
+				return mobileReply(t, reply), nil
+			})
+			res, err := svc.ComprehensiveMobileSearch(context.Background(), "9000000001", 0, 50, "delhi-ncr")
+			wantSteps := 4
+			if failure == "" {
+				wantSteps = 5
+			}
+			if step != wantSteps || (err == nil) != (failure == "") {
+				t.Fatalf("steps=%d err=%v", step, err)
+			}
+			if err == nil && (res.Hits.Total.Value != 508 || len(res.Hits.Hits) != 50 || res.Took != 4) {
+				t.Fatalf("incomplete scroll result: %+v", res)
+			}
+		})
 	}
 }
