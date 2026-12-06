@@ -1,7 +1,6 @@
 import { ApiError } from "@/lib/api-client";
 import { SearchResponse, searchService } from "@/services/search.service";
 import { SearchFields, SearchOperator } from "@/types/person";
-import { useState } from "react";
 
 export function formatSearchQuery(fields: SearchFields, operator: SearchOperator) {
   return Object.entries(fields)
@@ -11,19 +10,16 @@ export function formatSearchQuery(fields: SearchFields, operator: SearchOperator
 }
 
 export function useSearch(token: string | null) {
-  const [loading, setLoading] = useState(false);
-
   const performSearch = async (
     searchFields: SearchFields,
     operator: SearchOperator,
     page: number,
-    pageSize: number
+    pageSize: number,
+    signal: AbortSignal
   ): Promise<SearchResponse> => {
     if (!token) {
       throw new Error("Authentication required");
     }
-
-    setLoading(true);
 
     try {
       const queryString = formatSearchQuery(searchFields, operator);
@@ -50,7 +46,8 @@ export function useSearch(token: string | null) {
           size: pageSize,
           from: from,
         },
-        token
+        token,
+        signal
       );
 
       return data;
@@ -59,10 +56,8 @@ export function useSearch(token: string | null) {
         throw new Error("Session expired. Please login again.");
       }
       throw error;
-    } finally {
-      setLoading(false);
     }
   };
 
-  return { performSearch, loading };
+  return { performSearch };
 }
