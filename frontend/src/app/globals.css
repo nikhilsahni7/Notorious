@@ -154,3 +154,23 @@ body {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .linked-stage-pulse {
+    animation: linked-stage-breathe 3.2s ease-in-out infinite;
+  }
+
+  .linked-row-arrival {
+    animation: linked-row-settle 620ms ease-out;
+  }
+}
+
+@keyframes linked-stage-breathe {
+  0%, 100% { opacity: .16; transform: scale(1.05); }
+  50% { opacity: .58; transform: scale(1.32); }
+}
+
+@keyframes linked-row-settle {
+  from { opacity: .72; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}

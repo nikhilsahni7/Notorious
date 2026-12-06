@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useLayoutEffect, useRef } from "react";
 import { linkedStages } from "./linkedStages";
 import { Person } from "@/types/person";
 import { Check, Copy } from "lucide-react";
@@ -9,6 +9,7 @@ import { Button } from "./ui/button";
 interface ResultsTableProps {
   results: Person[];
   counts?: number[];
+  streamPage?: string;
   searchedPhone?: string;
   copiedIndex: number | null;
   onCopy: (person: Person, index: number) => void;
@@ -17,12 +18,25 @@ interface ResultsTableProps {
 }
 
 export function ResultsTable({
-  results, counts, searchedPhone,
+  results, counts, searchedPhone, streamPage,
   copiedIndex,
   onCopy,
   onCopyAll,
   isCopyingAll = false,
 }: ResultsTableProps) {
+  const rows = useRef<HTMLDivElement>(null);
+  const previous = useRef({ page: streamPage, count: results.length });
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { page: streamPage, count: results.length };
+    if (!streamPage || before.page !== streamPage || before.count >= results.length) return;
+    // Animate a small leading edge of the arriving batch. All rows are usable immediately.
+    const incoming = rows.current?.querySelectorAll<HTMLElement>("[data-result-row]");
+    for (let i = before.count; incoming && i < Math.min(results.length, before.count + 6); i++) {
+      incoming[i]?.classList.add("linked-row-arrival");
+    }
+  }, [streamPage, results.length]);
+
   return (
     <>
       {onCopyAll && results.length > 0 && (
@@ -50,7 +64,7 @@ export function ResultsTable({
       <div className="overflow-x-auto -mx-1 px-1">
         <div className="md:min-w-[1200px]">
           {results[0]?.relation_level === undefined && <TableHeader />}
-          <div className="space-y-2">
+          <div ref={rows} className="space-y-2">
             {results.map((person, index) => {
               const level = person.relation_level;
               const group = level !== undefined ? linkedStages[level] : undefined;
@@ -67,6 +81,7 @@ export function ResultsTable({
                 </div>
                 <TableHeader />
               </>}
+              <div data-result-row>
               <PersonTableRow
                 searchedPhone={level === 0 ? searchedPhone : undefined}
                 person={person}
@@ -74,6 +89,7 @@ export function ResultsTable({
                 isCopied={copiedIndex === index}
                 onCopy={onCopy}
               />
+              </div>
               </Fragment>;
             })}
           </div>
