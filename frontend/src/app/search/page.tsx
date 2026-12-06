@@ -43,7 +43,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const PAGE_SIZE = 50;
 const LAST_SEARCH_KEY = "knotorious_last_search";
@@ -83,7 +83,8 @@ export default function SearchPage() {
   const [totalResults, setTotalResults] = useState(0);
   const [searchTime, setSearchTime] = useState(0);
   const [partial, setPartial] = useState(false);
-  const [searchUnavailable, setSearchUnavailable] = useState(false);
+  const [retryPage, setRetryPage] = useState<number | null>(null);
+  const searchAttempt = useRef(0);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [isCopyingAll, setIsCopyingAll] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -172,6 +173,7 @@ export default function SearchPage() {
   };
 
   const updateField = (field: keyof SearchFields, value: string) => {
+    setRetryPage(null);
     setSearchFields((prev) => ({
       ...prev,
       [field]: value,
@@ -179,13 +181,14 @@ export default function SearchPage() {
   };
 
   const resetSearch = () => {
+    searchAttempt.current++;
     setSearchFields({ ...DEFAULT_SEARCH_FIELDS });
     setResults([]);
     setTotalResults(0);
     setCurrentPage(1);
     setSearchTime(0);
     setPartial(false);
-    setSearchUnavailable(false);
+    setRetryPage(null);
     setIsDuplicateSearch(false);
     setActiveRefinements([]);
     setIsRefinedView(false);
@@ -195,10 +198,13 @@ export default function SearchPage() {
 
   const executeSearch = async (page: number = 1) => {
     const query = formatSearchQuery(searchFields, operator);
-    setSearchUnavailable(false);
+    if (!query || loading || (searchLimit > 0 && searchesUsed >= searchLimit)) return;
+    const attempt = ++searchAttempt.current;
+    setRetryPage(null);
 
     try {
       const data = await performSearch(searchFields, operator, page, PAGE_SIZE);
+      if (attempt !== searchAttempt.current) return;
       setActiveRefinements([]);
       setIsRefinedView(false);
       setPartial(data.partial === true);
@@ -246,18 +252,17 @@ export default function SearchPage() {
 
       setCurrentPage(page);
     } catch (error) {
+      if (attempt !== searchAttempt.current) return;
       console.error("Search failed:", error);
-      if (error instanceof ApiError && error.status === 503) {
-        setSearchUnavailable(true);
-        if (baseQuery !== query) {
-          setResults([]);
-          setTotalResults(0);
-          setPartial(false);
-          setCurrentPage(1);
-          setBaseQuery("");
-          localStorage.removeItem(LAST_SEARCH_KEY);
-        }
-        return;
+      setRetryPage(page);
+      if (baseQuery !== query) {
+        setResults([]);
+        setTotalResults(0);
+        setPartial(false);
+        setIsDuplicateSearch(false);
+        setCurrentPage(1);
+        setBaseQuery("");
+        localStorage.removeItem(LAST_SEARCH_KEY);
       }
       if (error instanceof ApiError && error.status === 429) {
         // Distinguish the daily-limit 429 (carries daily_search_limit) from
@@ -275,13 +280,9 @@ export default function SearchPage() {
           if (typeof notifyOptIn === "boolean" && limitOptedIn === null) {
             setLimitOptedIn(notifyOptIn);
           }
-          alert(data.error as string || "Daily search limit exceeded");
-          return;
+          setRetryPage(null);
         }
-        alert(error.data?.error || "Search failed");
-        return;
       }
-      alert(error instanceof Error ? error.message : "Search failed");
     }
   };
 
@@ -307,7 +308,7 @@ export default function SearchPage() {
       setSearchTime(data.took_ms || 0);
       setCurrentPage(1);
       setIsRefinedView(true);
-      setSearchUnavailable(false);
+      setRetryPage(null);
 
       // Refinement doesn't consume search credits
       if (data.searches_used_today !== undefined) {
@@ -315,7 +316,6 @@ export default function SearchPage() {
       }
     } catch (error) {
       console.error("Refine failed:", error);
-      alert(error instanceof Error ? error.message : "Refine failed");
     } finally {
       setIsRefining(false);
     }
@@ -390,7 +390,6 @@ export default function SearchPage() {
       document.body.removeChild(a);
     } catch (error) {
       console.error("Export failed:", error);
-      alert(error instanceof Error ? error.message : "Export failed");
     }
   };
 
@@ -646,13 +645,13 @@ export default function SearchPage() {
             searchFields={searchFields}
             operator={operator}
             onFieldChange={updateField}
-            onOperatorChange={setOperator}
-            onSearch={() => executeSearch(1)}
+            onOperatorChange={(value) => { setOperator(value); setRetryPage(null); }}
+            onSearch={() => executeSearch(retryPage ?? 1)}
           />
 
           <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-sky-900/50 pt-4">
             <Button
-              onClick={() => executeSearch(1)}
+              onClick={() => executeSearch(retryPage ?? 1)}
               disabled={loading || searchesUsed >= searchLimit}
               className="h-11 flex-1 border-none bg-sky-500 px-8 text-slate-950 transition-colors hover:bg-sky-400 sm:flex-none"
             >
@@ -664,7 +663,7 @@ export default function SearchPage() {
               ) : (
                 <>
                   <SearchIcon className="h-4 w-4 mr-2" />
-                  Search
+                  {retryPage === null ? "Search" : "Search again"}
                 </>
               )}
             </Button>
@@ -678,12 +677,6 @@ export default function SearchPage() {
             </Button>
           </div>
         </div>
-
-        {searchUnavailable && (
-          <p role="status" className="mt-3 text-sm text-slate-300">
-            Search is temporarily unavailable.
-          </p>
-        )}
 
         {/* Results - Compact */}
         {totalResults > 0 && (
@@ -742,7 +735,7 @@ export default function SearchPage() {
         )}
 
         {/* No Results Message */}
-        {!loading && !searchUnavailable && totalResults === 0 && (
+        {!loading && retryPage === null && baseQuery && totalResults === 0 && (
           <div className="bg-[#081a35] p-12 rounded-lg border border-gray-700 text-center">
             <SearchIcon className="h-16 w-16 mx-auto mb-4 text-gray-600" />
             <h3 className="text-xl font-semibold text-white mb-2">
