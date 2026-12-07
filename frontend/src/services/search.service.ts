@@ -44,6 +44,10 @@ export interface SearchHistoryItem {
 }
 
 export const searchService = {
+  discardLinked(id: string, token: string) {
+    return apiRequest<void>(API_CONFIG.ENDPOINTS.SEARCH.BASE + "/sessions/" + encodeURIComponent(id), {method: "DELETE", token});
+  },
+
   linkedPage(id: string, page: number, size: number, token: string, resume = false, signal?: AbortSignal) {
     const path = API_CONFIG.ENDPOINTS.SEARCH.BASE + "/sessions/" + encodeURIComponent(id);
     return apiRequest<SearchResponse & LinkedProgress>(path + (resume ? "/continue" : "") +

@@ -42,7 +42,7 @@ export async function apiRequest<T = unknown>(
     // SECURITY: Handle token expired - redirect to login
     if (response.status === 401) {
       const code = errorData.code;
-      if (code === "TOKEN_EXPIRED" || code === "TOKEN_MISSING") {
+      if (code === "TOKEN_EXPIRED" || code === "TOKEN_MISSING" || code === "SESSION_REVOKED") {
         // Clear any stored data and redirect
         if (typeof window !== "undefined") {
           localStorage.removeItem("knotorious_token");

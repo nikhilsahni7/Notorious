@@ -214,7 +214,7 @@ export default function SearchPage() {
     inFlight.current?.controller.abort();
     inFlight.current = null;
     setPendingQuery("");
-    clearLinked();
+    clearLinked(true);
     setPendingPage(null);
     setHasCompletedResponse(false);
     setSearchFields({ ...DEFAULT_SEARCH_FIELDS });
@@ -257,7 +257,7 @@ export default function SearchPage() {
       setCurrentPage(currentPage);
       setSearchTime(searchTime);
     }
-    clearLinked();
+    clearLinked(true);
     setHasCompletedResponse(false);
     setPendingPage(page);
     if (baseQuery !== query) {
