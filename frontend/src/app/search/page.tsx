@@ -257,7 +257,7 @@ export default function SearchPage() {
       setCurrentPage(currentPage);
       setSearchTime(searchTime);
     }
-    clearLinked(true);
+    const releasePrevious = clearLinked(true);
     setHasCompletedResponse(false);
     setPendingPage(page);
     if (baseQuery !== query) {
@@ -269,6 +269,8 @@ export default function SearchPage() {
     setRetryPage(null);
 
     try {
+      await releasePrevious;
+      if (attempt !== searchAttempt.current || controller.signal.aborted) return;
       const data = await performSearch(searchFields, operator, page, PAGE_SIZE, controller.signal);
       if (attempt !== searchAttempt.current) return;
       if (!Array.isArray(data.results) || !Number.isInteger(data.total) || data.total < 0 || (data.total === 0 && data.partial)) throw new Error("Incomplete search response");

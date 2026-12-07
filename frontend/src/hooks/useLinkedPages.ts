@@ -16,6 +16,7 @@ export function useLinkedPages(token: string | null, size: number) {
   const [pending, setPending] = useState<number | null>(null);
   const active = useRef<View | null>(null);
   const request = useRef<AbortController | null>(null);
+  const release = useRef<Promise<void>>(Promise.resolve());
   const pages = useRef(new Map<number, Person[]>());
 
   const display = useCallback((next: View | null) => {
@@ -26,12 +27,16 @@ export function useLinkedPages(token: string | null, size: number) {
   const clear = useCallback((discard = false) => {
     const session = active.current?.data;
     if (discard && token && session && (session.state === "running" || session.state === "paused")) {
-      void searchService.discardLinked(session.search_id, token).catch(() => {});
+      const previous = release.current;
+      release.current = previous.then(() => searchService.discardLinked(
+        session.search_id, token, AbortSignal.timeout(3000)
+      )).catch(() => {});
     }
     request.current?.abort();
     pages.current.clear();
     display(null);
     setPending(null);
+    return release.current;
   }, [display, token]);
 
   const remember = useCallback((data: Snapshot, page: number) => {
