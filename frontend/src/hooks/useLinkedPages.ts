@@ -23,12 +23,16 @@ export function useLinkedPages(token: string | null, size: number) {
     setView(next);
   }, []);
 
-  const clear = useCallback(() => {
+  const clear = useCallback((discard = false) => {
+    const session = active.current?.data;
+    if (discard && token && session && (session.state === "running" || session.state === "paused")) {
+      void searchService.discardLinked(session.search_id, token).catch(() => {});
+    }
     request.current?.abort();
     pages.current.clear();
     display(null);
     setPending(null);
-  }, [display]);
+  }, [display, token]);
 
   const remember = useCallback((data: Snapshot, page: number) => {
     if (data.results.length === size || data.state === "complete") {
