@@ -4,6 +4,7 @@ import { KnotoriousBrand } from "@/components/KnotoriousBrand";
 import { ChatNotificationBadge } from "@/components/chat/ChatNotificationBadge";
 
 import { PasswordRequestsTab } from "@/components/admin/PasswordRequestsTab";
+import { SearchMetricsTab } from "@/components/admin/SearchMetricsTab";
 import { SearchHistoryTab } from "@/components/admin/SearchHistoryTab";
 import { SessionsTab } from "@/components/admin/SessionsTab";
 import { StatsTab } from "@/components/admin/StatsTab";
@@ -32,6 +33,7 @@ type Tab =
   | "users"
   | "requests"
   | "history"
+  | "metrics"
   | "stats"
   | "password-requests"
   | "sessions"
@@ -98,6 +100,7 @@ export default function AdminDashboard() {
     },
     { id: "sessions" as Tab, label: "Sessions", icon: Shield },
     { id: "history" as Tab, label: "Search History", icon: History },
+    { id: "metrics" as Tab, label: "Search Metrics", icon: Activity },
     { id: "system-stats" as Tab, label: "System Stats", icon: Activity },
     { id: "messages" as Tab, label: "Messages", icon: MessageCircle },
   ];
@@ -188,6 +191,7 @@ export default function AdminDashboard() {
             )}
             {activeTab === "sessions" && <SessionsTab token={token!} />}
             {activeTab === "history" && <SearchHistoryTab token={token!} />}
+            {activeTab === "metrics" && <SearchMetricsTab token={token!} />}
             {activeTab === "system-stats" && <SystemStatsTab token={token!} />}
             {activeTab === "messages" && (
               <div className="flex flex-col items-center justify-center py-12">
