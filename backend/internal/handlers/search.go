@@ -7,6 +7,8 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +58,7 @@ func extractMobileNumber(query string) (string, bool) {
 type SearchHandler struct {
 	openSearchService *services.OpenSearchService
 	mobileSessions    *services.MobileSessions
+	metrics           *repository.SearchMetrics
 	userRepo          *repository.UserRepository
 	searchHistoryRepo *repository.SearchHistoryRepository
 	notificationSvc   *services.NotificationService
@@ -79,7 +82,106 @@ func NewSearchHandler(
 	}
 }
 
+var SearchMetricsVersion = "unknown"
+
+var searchFieldPattern = regexp.MustCompile(`(?:^| AND | OR )(mobile|alt|id|oid|name|fname|address|email):`)
+
+func (h *SearchHandler) SetSearchMetrics(metrics *repository.SearchMetrics) {
+	h.metrics = metrics
+}
+
+func searchFields(query string) []string {
+	allowed := map[string]bool{"mobile": true, "alt": true, "id": true, "oid": true, "name": true, "fname": true, "address": true, "email": true}
+	found := map[string]bool{}
+	for _, match := range searchFieldPattern.FindAllStringSubmatch(query, -1) {
+		if allowed[match[1]] {
+			found[match[1]] = true
+		}
+	}
+	fields := make([]string, 0, len(found))
+	for field := range found {
+		fields = append(fields, field)
+	}
+	sort.Strings(fields)
+	return fields
+}
+
 func (h *SearchHandler) Search(c *gin.Context) {
+	started := time.Now()
+	var req services.SearchRequest
+	var response *services.SearchResponse
+	var session *services.MobileSession
+	var searchErr error
+	var first *services.MobilePage
+	defer func() {
+		if h.metrics == nil {
+			return
+		}
+		fields := searchFields(req.Query)
+		kind := "regular"
+		if _, ok := extractMobileNumber(req.Query); ok {
+			kind = "linked_phone"
+		}
+		if req.From > 0 {
+			kind = "pagination"
+		}
+		event := repository.SearchMetric{ID: uuid.New(), Started: started, Type: kind, Kind: "search", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds()}
+		switch {
+		case c.Request.Context().Err() != nil:
+			event.Outcome = "canceled"
+			event.Failure = "client_canceled"
+		case searchErr != nil:
+			event.Outcome = "failed"
+			event.Failure = "search_error"
+			switch {
+			case errors.Is(searchErr, context.DeadlineExceeded), strings.Contains(searchErr.Error(), "context deadline exceeded"), strings.Contains(searchErr.Error(), "time_exceeded_exception"):
+				event.Outcome, event.Failure = "timeout", "search_timeout"
+			case strings.Contains(searchErr.Error(), "account limit"):
+				event.Failure = "account_session_limit"
+			case strings.Contains(searchErr.Error(), "global limit"):
+				event.Failure = "global_session_limit"
+			}
+		case event.Status == 429:
+			event.Outcome = "rejected"
+			event.Failure = "rate_or_quota"
+		case event.Status >= 400:
+			event.Outcome = "failed"
+			event.Failure = "request_error"
+		case response != nil && response.Partial:
+			event.Outcome = "partial"
+			event.Partial = true
+		case response != nil:
+			event.Outcome = "complete"
+		default:
+			event.Outcome = "failed"
+			event.Failure = "request_error"
+		}
+		if response != nil {
+			count := response.Hits.Total.Value
+			event.Count = &count
+			if session == nil {
+				took := response.Took
+				event.EngineMS = &took
+				elapsed := event.FirstMS
+				event.CompletionMS = &elapsed
+			}
+		}
+		h.metrics.Record(event)
+		if session != nil && first != nil && event.Status == 200 {
+			go func() {
+				state, total, elapsed, engine := session.MetricsFinal()
+				event.Count = &total
+				event.CompletionMS = &elapsed
+				event.EngineMS = &engine
+				event.Outcome = state
+				event.Partial = state != "complete"
+				if event.Partial {
+					event.Failure = "incomplete"
+				}
+				h.metrics.Record(event)
+			}()
+		}
+	}()
 	userID, exists := c.Get("user_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
@@ -97,8 +199,6 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "account is inactive"})
 		return
 	}
-
-	var req services.SearchRequest
 
 	if c.Request.Method == "POST" {
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -178,11 +278,6 @@ func (h *SearchHandler) Search(c *gin.Context) {
 	// Supports both raw numbers (9876543210) and field syntax (mobile:9876543210)
 	mobileNumber, isMobileSearch := extractMobileNumber(req.Query)
 
-	var response *services.SearchResponse
-	var searchErr error
-
-	var session *services.MobileSession
-	var first *services.MobilePage
 	publishSession := false
 	if isMobileSearch && req.Progressive && req.From == 0 {
 		session, searchErr = h.mobileSessions.Begin(uid.String(), user.Region, mobileNumber)
@@ -405,6 +500,58 @@ func (h *SearchHandler) MobilePage(c *gin.Context) {
 
 // RefineSearch allows users to filter existing search results without consuming search credits
 func (h *SearchHandler) RefineSearch(c *gin.Context) {
+	started := time.Now()
+	var req services.RefineRequest
+	var response *services.SearchResponse
+	var searchErr error
+	defer func() {
+		if h.metrics == nil {
+			return
+		}
+		fields := searchFields(req.BaseQuery)
+		for _, refinement := range req.Refinements {
+			if refinement.Value != "" {
+				for _, field := range []string{"mobile", "alt", "id", "oid", "name", "fname", "address", "email"} {
+					if refinement.Field == field && !slices.Contains(fields, field) {
+						fields = append(fields, field)
+					}
+				}
+			}
+		}
+		sort.Strings(fields)
+		event := repository.SearchMetric{ID: uuid.New(), Started: started, Type: "regular", Kind: "refine", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds()}
+		switch {
+		case c.Request.Context().Err() != nil:
+			event.Outcome = "canceled"
+			event.Failure = "client_canceled"
+		case searchErr != nil:
+			event.Outcome = "failed"
+			event.Failure = "search_error"
+			if strings.Contains(searchErr.Error(), "context deadline exceeded") || strings.Contains(searchErr.Error(), "time_exceeded_exception") {
+				event.Outcome = "timeout"
+				event.Failure = "search_timeout"
+			}
+		case event.Status >= 400:
+			event.Outcome = "failed"
+			event.Failure = "request_error"
+		case response != nil && response.Partial:
+			event.Outcome = "partial"
+			event.Partial = true
+		case response != nil:
+			event.Outcome = "complete"
+		default:
+			event.Outcome = "failed"
+			event.Failure = "request_error"
+		}
+		if response != nil {
+			count, took, elapsed := response.Hits.Total.Value, response.Took, event.FirstMS
+			event.Count = &count
+			event.EngineMS = &took
+			event.CompletionMS = &elapsed
+		}
+		h.metrics.Record(event)
+	}()
+
 	userID, exists := c.Get("user_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
@@ -424,7 +571,6 @@ func (h *SearchHandler) RefineSearch(c *gin.Context) {
 		return
 	}
 
-	var req services.RefineRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -453,7 +599,7 @@ func (h *SearchHandler) RefineSearch(c *gin.Context) {
 	log.Printf("🔍 User %s refining search: base=%s, refinements=%d", user.Email, req.BaseQuery, len(req.Refinements))
 
 	// Execute refined search
-	response, searchErr := h.openSearchService.RefineSearch(c.Request.Context(), req)
+	response, searchErr = h.openSearchService.RefineSearch(c.Request.Context(), req)
 	if searchErr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": searchErr.Error()})
 		return

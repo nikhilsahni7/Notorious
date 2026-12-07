@@ -45,6 +45,7 @@ type MobileSession struct {
 	state                   string
 	stage                   int
 	counts                  [5]int
+	engineMS                int
 	started, ended, touched time.Time
 	spool                   *os.File
 	offsets                 []int64
@@ -255,6 +256,9 @@ func (j *MobileSession) run(ctx context.Context, service *OpenSearchService, num
 				j.once.Do(func() { close(j.first) })
 				return nil
 			})
+			j.mu.Lock()
+			j.engineMS += took
+			j.mu.Unlock()
 			elapsed := time.Since(started)
 			if elapsed >= time.Second || err != nil {
 				reason := "none"
@@ -323,4 +327,20 @@ func (j *MobileSession) FinalTotal() int {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return len(j.offsets) - 1
+}
+
+// MetricsFinal waits for traversal to finish or the session to be discarded.
+func (j *MobileSession) MetricsFinal() (string, int, int64, int) {
+	<-j.done
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	state := j.state
+	if state != "complete" {
+		state = "canceled"
+	}
+	end := j.ended
+	if end.IsZero() || state == "canceled" {
+		end = time.Now()
+	}
+	return state, len(j.offsets) - 1, end.Sub(j.started).Milliseconds(), j.engineMS
 }

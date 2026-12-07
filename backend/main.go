@@ -99,6 +99,7 @@ func main() {
 			userHandler = handlers.NewUserGinHandler(searchHistoryRepo, metadataRepo, sessionRepo, notificationRepo)
 			userPasswordHandler = handlers.NewUserPasswordGinHandler(passwordChangeRepo, userRepo)
 			searchHandler = handlers.NewSearchHandler(services.NewOpenSearchService(cfg), userRepo, searchHistoryRepo, notificationSvc)
+			searchHandler.SetSearchMetrics(repository.NewSearchMetrics(db))
 
 			// Initialize chat system
 			chatRepo := repository.NewChatRepository(db)
