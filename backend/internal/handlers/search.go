@@ -226,7 +226,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 	} else {
 		// Use regular search for non-mobile queries
 		log.Printf("Using regular search for query: %s", req.Query)
-		response, searchErr = h.openSearchService.Search(req)
+		response, searchErr = h.openSearchService.Search(c.Request.Context(), req)
 		if searchErr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": searchErr.Error()})
 			return
@@ -380,6 +380,11 @@ func (h *SearchHandler) MobilePage(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
+	if c.Request.Method == http.MethodDelete {
+		h.mobileSessions.Discard(job)
+		c.Status(http.StatusNoContent)
+		return
+	}
 	from, err1 := strconv.Atoi(c.DefaultQuery("from", "0"))
 	size, err2 := strconv.Atoi(c.DefaultQuery("size", "100"))
 	if err1 != nil || err2 != nil || from < 0 || size < 1 || size > 100 {
@@ -448,7 +453,7 @@ func (h *SearchHandler) RefineSearch(c *gin.Context) {
 	log.Printf("🔍 User %s refining search: base=%s, refinements=%d", user.Email, req.BaseQuery, len(req.Refinements))
 
 	// Execute refined search
-	response, searchErr := h.openSearchService.RefineSearch(req)
+	response, searchErr := h.openSearchService.RefineSearch(c.Request.Context(), req)
 	if searchErr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": searchErr.Error()})
 		return
@@ -577,7 +582,7 @@ func (h *SearchHandler) Suggest(c *gin.Context) {
 		UserRegion: user.Region, // SECURITY: Respect user's region
 	}
 
-	response, err := h.openSearchService.Search(req)
+	response, err := h.openSearchService.Search(c.Request.Context(), req)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

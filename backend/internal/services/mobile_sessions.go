@@ -86,8 +86,11 @@ func (m *MobileSessions) Begin(owner, region, number string) (*MobileSession, er
 	if len(m.jobs) >= 256 && finished != nil {
 		m.remove(finished)
 	}
-	if owned >= 4 || len(m.jobs) >= 256 {
-		return nil, errors.New("linked search sessions busy")
+	if owned >= 4 {
+		return nil, errors.New("linked search sessions busy: account limit")
+	}
+	if len(m.jobs) >= 256 {
+		return nil, errors.New("linked search sessions busy: global limit")
 	}
 	file, err := os.CreateTemp("", "mobile-search-*")
 	if err != nil {

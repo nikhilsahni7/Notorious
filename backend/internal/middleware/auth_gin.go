@@ -136,7 +136,7 @@ func (m *GinAuthMiddleware) AuthRequired() gin.HandlerFunc {
 					return
 				}
 				if !exists {
-					c.JSON(http.StatusUnauthorized, gin.H{"error": "session revoked or invalid"})
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "session revoked or invalid", "code": "SESSION_REVOKED"})
 					c.Abort()
 					return
 				}

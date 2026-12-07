@@ -311,6 +311,7 @@ func main() {
 		}
 		pages := r.Group("/search/sessions", authMiddleware.AuthRequired(), middleware.NewRateLimiter(300, time.Minute).Limit())
 		pages.GET("/:session", searchHandler.MobilePage)
+		pages.DELETE("/:session", searchHandler.MobilePage)
 		pages.POST("/:session/continue", searchHandler.MobilePage)
 		searchRoutes := r.Group("/search")
 		// Rate limit search (100 per minute per IP)

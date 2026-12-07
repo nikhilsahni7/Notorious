@@ -649,6 +649,11 @@ func addRegionFilter(query map[string]interface{}, userRegion string) map[string
 		}
 	}
 
+	// Adding a filter changes the default for a should-only bool from one to zero.
+	if _, hasShould := boolQuery["should"]; hasShould && boolQuery["must"] == nil && boolQuery["filter"] == nil && boolQuery["minimum_should_match"] == nil {
+		boolQuery["minimum_should_match"] = 1
+	}
+
 	if userRegion == "delhi-ncr" {
 		// Delhi-NCR users: ONLY see delhi-ncr data (strict filter)
 		filters, _ := boolQuery["filter"].([]map[string]interface{})
@@ -685,7 +690,7 @@ func addRegionFilter(query map[string]interface{}, userRegion string) map[string
 	return query
 }
 
-func (s *OpenSearchService) Search(req SearchRequest) (*SearchResponse, error) {
+func (s *OpenSearchService) Search(parent context.Context, req SearchRequest) (*SearchResponse, error) {
 	// Parse query for field:value syntax
 	fieldQueries := parseFieldQuery(req.Query, req.AndOr)
 
@@ -774,7 +779,7 @@ func (s *OpenSearchService) Search(req SearchRequest) (*SearchResponse, error) {
 	log.Printf("Search query: %s", string(bodyJSON))
 
 	// Create context with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 
 	startTime := time.Now()
@@ -937,7 +942,7 @@ func (s *OpenSearchService) convertToSearchResponse(resp *opensearchapi.SearchRe
 
 // RefineSearch performs a refined search by combining base query with additional filters
 // This allows users to progressively narrow down search results without consuming search limits
-func (s *OpenSearchService) RefineSearch(req RefineRequest) (*SearchResponse, error) {
+func (s *OpenSearchService) RefineSearch(parent context.Context, req RefineRequest) (*SearchResponse, error) {
 	// Validate base query
 	if req.BaseQuery == "" {
 		return nil, errors.New("base query cannot be empty")
@@ -1083,7 +1088,7 @@ func (s *OpenSearchService) RefineSearch(req RefineRequest) (*SearchResponse, er
 	log.Printf("Refine search query: %s", string(bodyJSON))
 
 	// Execute search
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 
 	startTime := time.Now()
