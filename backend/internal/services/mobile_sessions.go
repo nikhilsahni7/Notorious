@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -214,7 +215,11 @@ func (j *MobileSession) run(ctx context.Context, service *OpenSearchService, num
 		j.mu.Unlock()
 		for attempt := 0; ; attempt++ {
 			var storageError error
-			_, err := service.scanMobileBatch(work, j.region, clauses, true, func(hit opensearchapi.SearchHit) error {
+			started := time.Now()
+			j.mu.Lock()
+			before := len(j.offsets) - 1
+			j.mu.Unlock()
+			took, err := service.scanMobileBatch(work, j.region, clauses, true, func(hit opensearchapi.SearchHit) error {
 				key := mobileHitKey{hit.Index, hit.ID}
 				if key.index == "" || key.id == "" {
 					return errors.New("missing record identity")
@@ -250,6 +255,28 @@ func (j *MobileSession) run(ctx context.Context, service *OpenSearchService, num
 				j.once.Do(func() { close(j.first) })
 				return nil
 			})
+			elapsed := time.Since(started)
+			if elapsed >= time.Second || err != nil {
+				reason := "none"
+				switch {
+				case ctx.Err() != nil:
+					reason = "session_canceled"
+				case work.Err() != nil:
+					reason = "budget_exhausted"
+				case storageError != nil:
+					reason = "spool_error"
+				case err != nil && strings.Contains(err.Error(), "time_exceeded_exception"):
+					reason = "opensearch_timeout"
+				case err != nil && strings.Contains(err.Error(), "incomplete OpenSearch mobile search batch"):
+					reason = "incomplete_batch"
+				case err != nil:
+					reason = "query_error"
+				}
+				j.mu.Lock()
+				added := len(j.offsets) - 1 - before
+				j.mu.Unlock()
+				log.Printf("Linked search batch stage=%d attempt=%d clauses=%d added=%d engine_ms=%d wall_ms=%d result=%s", level, attempt+1, len(clauses), added, took, elapsed.Milliseconds(), reason)
+			}
 			if err == nil || ctx.Err() != nil || storageError != nil || rank < 0 {
 				return err
 			}

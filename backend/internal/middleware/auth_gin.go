@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -90,6 +91,7 @@ func (m *GinAuthMiddleware) AuthRequired() gin.HandlerFunc {
 			// Fallback: Check Authorization header for backward compatibility
 			authHeader := c.GetHeader("Authorization")
 			if authHeader == "" {
+				log.Print("AUTH_REJECT reason=token_missing")
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required", "code": "TOKEN_MISSING"})
 				c.Abort()
 				return
@@ -97,6 +99,7 @@ func (m *GinAuthMiddleware) AuthRequired() gin.HandlerFunc {
 
 			parts := strings.Split(authHeader, " ")
 			if len(parts) != 2 || parts[0] != "Bearer" {
+				log.Print("AUTH_REJECT reason=invalid_header")
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid authorization header format"})
 				c.Abort()
 				return
@@ -107,6 +110,7 @@ func (m *GinAuthMiddleware) AuthRequired() gin.HandlerFunc {
 		claims, err := m.jwtManager.Verify(tokenString)
 		if err != nil {
 			// Return specific error for expired vs invalid
+			log.Print("AUTH_REJECT reason=token_expired_or_invalid")
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "token expired or invalid", "code": "TOKEN_EXPIRED"})
 			c.Abort()
 			return
@@ -136,25 +140,27 @@ func (m *GinAuthMiddleware) AuthRequired() gin.HandlerFunc {
 					return
 				}
 				if !exists {
+					log.Print("AUTH_REJECT reason=session_revoked")
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "session revoked or invalid", "code": "SESSION_REVOKED"})
 					c.Abort()
 					return
 				}
 				// Session verified — cache for 30 seconds
 				m.cache.set(tokenHash, 30*time.Second)
+
+				// Refresh presence at most once per cache interval during steady traffic.
+				// The background context survives the response finishing.
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					if err := m.sessionRepo.UpdateLastActive(ctx, tokenHash); err != nil {
+						log.Printf("Failed to update session activity: %v", err)
+					}
+				}()
 			}
 
-			// Store token hash for heartbeat functionality
+			// Store token hash for heartbeat functionality.
 			c.Set("token_hash", tokenHash)
-
-			// Update last_active on every authenticated request for reliable presence tracking.
-			// Uses context.Background() because c.Request.Context() is cancelled when
-			// the HTTP response is sent, which would cause this DB update to fail silently.
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				m.sessionRepo.UpdateLastActive(ctx, tokenHash)
-			}()
 		}
 
 		c.Set("user_id", claims.UserID)
