@@ -14,6 +14,7 @@ type SearchMetric struct {
 	ID                                    uuid.UUID
 	Started                               time.Time
 	Type, Kind, Version, Outcome, Failure string
+	Query                                 *string
 	Fields                                []string
 	Status                                int
 	FirstMS                               int64
@@ -34,12 +35,12 @@ func NewSearchMetrics(db *database.DB) *SearchMetrics {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_, err := db.Pool.Exec(ctx, `
 INSERT INTO search_metrics
-(attempt_id,started_at,search_type,field_names,request_kind,server_version,outcome,failure_category,http_status,first_response_ms,opensearch_ms,completion_ms,result_count,partial)
-VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,$13,$14)
+(attempt_id,started_at,search_type,field_names,request_kind,server_version,outcome,failure_category,http_status,first_response_ms,opensearch_ms,completion_ms,result_count,partial,query_text)
+VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,$13,$14,$15)
 ON CONFLICT (attempt_id) DO UPDATE SET
 outcome=EXCLUDED.outcome, failure_category=EXCLUDED.failure_category,
 completion_ms=EXCLUDED.completion_ms, opensearch_ms=EXCLUDED.opensearch_ms, result_count=EXCLUDED.result_count,
-partial=EXCLUDED.partial`, event.ID, event.Started, event.Type, event.Fields, event.Kind, event.Version, event.Outcome, event.Failure, event.Status, event.FirstMS, event.EngineMS, event.CompletionMS, event.Count, event.Partial)
+partial=EXCLUDED.partial`, event.ID, event.Started, event.Type, event.Fields, event.Kind, event.Version, event.Outcome, event.Failure, event.Status, event.FirstMS, event.EngineMS, event.CompletionMS, event.Count, event.Partial, event.Query)
 			cancel()
 			if err != nil {
 				log.Printf("Search metrics write failed: %v", err)
@@ -83,6 +84,7 @@ func (m *SearchMetrics) Record(event SearchMetric) {
 }
 
 type SearchMetricView struct {
+	Query        *string   `json:"query"`
 	Started      time.Time `json:"started_at"`
 	Type         string    `json:"search_type"`
 	Fields       []string  `json:"field_names"`
@@ -100,7 +102,7 @@ type SearchMetricView struct {
 
 func (r *SearchHistoryRepository) RecentMetrics(ctx context.Context, before time.Time, limit int) ([]SearchMetricView, error) {
 	rows, err := r.db.Pool.Query(ctx, `
-SELECT started_at,search_type,field_names,request_kind,server_version,outcome,failure_category,http_status,first_response_ms,opensearch_ms,completion_ms,result_count,partial
+SELECT started_at,search_type,field_names,request_kind,server_version,outcome,failure_category,http_status,first_response_ms,opensearch_ms,completion_ms,result_count,partial,query_text
 FROM search_metrics WHERE started_at < $1 ORDER BY started_at DESC LIMIT $2`, before, limit)
 	if err != nil {
 		return nil, err
@@ -109,7 +111,7 @@ FROM search_metrics WHERE started_at < $1 ORDER BY started_at DESC LIMIT $2`, be
 	out := make([]SearchMetricView, 0, limit)
 	for rows.Next() {
 		var m SearchMetricView
-		if err := rows.Scan(&m.Started, &m.Type, &m.Fields, &m.Kind, &m.Version, &m.Outcome, &m.Failure, &m.Status, &m.FirstMS, &m.EngineMS, &m.CompletionMS, &m.Count, &m.Partial); err != nil {
+		if err := rows.Scan(&m.Started, &m.Type, &m.Fields, &m.Kind, &m.Version, &m.Outcome, &m.Failure, &m.Status, &m.FirstMS, &m.EngineMS, &m.CompletionMS, &m.Count, &m.Partial, &m.Query); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

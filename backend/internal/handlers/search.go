@@ -125,7 +125,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		if req.From > 0 {
 			kind = "pagination"
 		}
-		event := repository.SearchMetric{ID: uuid.New(), Started: started, Type: kind, Kind: "search", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds()}
+		event := repository.SearchMetric{ID: uuid.New(), Started: started, Type: kind, Kind: "search", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds(), Query: &req.Query}
 		switch {
 		case c.Request.Context().Err() != nil:
 			event.Outcome = "canceled"
@@ -519,7 +519,14 @@ func (h *SearchHandler) RefineSearch(c *gin.Context) {
 			}
 		}
 		sort.Strings(fields)
-		event := repository.SearchMetric{ID: uuid.New(), Started: started, Type: "regular", Kind: "refine", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds()}
+		parts := []string{req.BaseQuery}
+		for _, refinement := range req.Refinements {
+			if refinement.Field != "" && refinement.Value != "" {
+				parts = append(parts, refinement.Field+":"+refinement.Value)
+			}
+		}
+		query := strings.Join(parts, " "+req.RefinementOperator+" ")
+		event := repository.SearchMetric{ID: uuid.New(), Started: started, Type: "regular", Kind: "refine", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds(), Query: &query}
 		switch {
 		case c.Request.Context().Err() != nil:
 			event.Outcome = "canceled"

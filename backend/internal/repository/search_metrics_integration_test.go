@@ -26,6 +26,8 @@ func TestSearchMetricsLifecycle(t *testing.T) {
 	metrics := NewSearchMetrics(&database.DB{Pool: pool})
 	id := uuid.New()
 	event := SearchMetric{ID: id, Started: time.Now(), Type: "linked_phone", Fields: []string{"mobile"}, Kind: "search", Version: "test", Outcome: "partial", Status: 200, FirstMS: 50, Partial: true}
+	query := "mobile:9000000001"
+	event.Query = &query
 	metrics.Record(event)
 	n := 42
 	end := int64(1000)
@@ -38,10 +40,10 @@ func TestSearchMetricsLifecycle(t *testing.T) {
 	metrics.Record(event)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		var outcome string
+		var outcome, savedQuery string
 		var count, engineMS int
-		err = pool.QueryRow(ctx, "SELECT outcome, result_count, opensearch_ms FROM search_metrics WHERE attempt_id=$1", id).Scan(&outcome, &count, &engineMS)
-		if err == nil && outcome == "complete" && count == 42 && engineMS == 750 {
+		err = pool.QueryRow(ctx, "SELECT outcome, result_count, opensearch_ms, query_text FROM search_metrics WHERE attempt_id=$1", id).Scan(&outcome, &count, &engineMS, &savedQuery)
+		if err == nil && outcome == "complete" && count == 42 && engineMS == 750 && savedQuery == query {
 			_, err = pool.Exec(ctx, "DELETE FROM search_metrics WHERE attempt_id=$1", id)
 			if err != nil {
 				t.Fatal(err)
