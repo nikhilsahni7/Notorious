@@ -214,6 +214,7 @@ func main() {
 
 			// Search history
 			adminRoutes.GET("/search-history", adminHandler.GetSearchHistory)
+			adminRoutes.GET("/search-metrics", adminHandler.GetSearchMetrics)
 			adminRoutes.GET("/users/:id/search-history", adminHandler.GetUserSearchHistory)
 
 			// Session management
