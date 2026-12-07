@@ -38,7 +38,7 @@ INSERT INTO search_metrics
 VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,$13,$14)
 ON CONFLICT (attempt_id) DO UPDATE SET
 outcome=EXCLUDED.outcome, failure_category=EXCLUDED.failure_category,
-completion_ms=EXCLUDED.completion_ms, result_count=EXCLUDED.result_count,
+completion_ms=EXCLUDED.completion_ms, opensearch_ms=EXCLUDED.opensearch_ms, result_count=EXCLUDED.result_count,
 partial=EXCLUDED.partial`, event.ID, event.Started, event.Type, event.Fields, event.Kind, event.Version, event.Outcome, event.Failure, event.Status, event.FirstMS, event.EngineMS, event.CompletionMS, event.Count, event.Partial)
 			cancel()
 			if err != nil {
@@ -46,7 +46,29 @@ partial=EXCLUDED.partial`, event.ID, event.Started, event.Type, event.Fields, ev
 			}
 		}
 	}()
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if err := pruneSearchMetrics(db, time.Now()); err != nil {
+				log.Printf("Search metrics retention failed: %v", err)
+			}
+			<-ticker.C
+		}
+	}()
 	return m
+}
+
+func pruneSearchMetrics(db *database.DB, now time.Time) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// Bound each pass to avoid a long transaction on a busy database.
+	_, err := db.Pool.Exec(ctx, `
+DELETE FROM search_metrics WHERE attempt_id IN (
+    SELECT attempt_id FROM search_metrics WHERE started_at < $1
+    ORDER BY started_at LIMIT 5000
+)`, now.AddDate(0, -2, 0))
+	return err
 }
 
 func (m *SearchMetrics) Record(event SearchMetric) {
