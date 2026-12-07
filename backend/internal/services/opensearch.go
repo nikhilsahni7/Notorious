@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -619,6 +620,16 @@ func parseFieldQuery(query string, operator string) []map[string]string {
 	return result
 }
 
+// addressSearch checks the parsed fields used by the regular search path.
+func addressSearch(fields []map[string]string) bool {
+	for _, field := range fields {
+		if value, ok := field["address"]; ok && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // addRegionFilter adds region-based filtering to the query
 // - pan-india users: can search ALL data (pan-india + delhi-ncr)
 // - delhi-ncr users: can ONLY search delhi-ncr data
@@ -746,6 +757,11 @@ func (s *OpenSearchService) Search(parent context.Context, req SearchRequest) (*
 	// Add region filtering based on user's region
 	query = addRegionFilter(query, req.UserRegion)
 
+	queryTimeout, requestTimeout := "5s", 10*time.Second
+	if addressSearch(fieldQueries) || (len(fieldQueries) == 0 && slices.Contains(req.Fields, "address")) {
+		queryTimeout, requestTimeout = "18s", 20*time.Second
+	}
+
 	// Limit results to 50 per page for better performance
 	size := req.Size
 	if size <= 0 || size > 100 {
@@ -763,7 +779,7 @@ func (s *OpenSearchService) Search(parent context.Context, req SearchRequest) (*
 		"size":    size,
 		"from":    from, // Pagination offset
 		"_source": true,
-		"timeout": "5s", // Fail fast if query takes too long
+		"timeout": queryTimeout,
 		"sort": []map[string]interface{}{
 			{
 				"_score": map[string]string{
@@ -779,7 +795,7 @@ func (s *OpenSearchService) Search(parent context.Context, req SearchRequest) (*
 	log.Printf("Search query: %s", string(bodyJSON))
 
 	// Create context with timeout
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, requestTimeout)
 	defer cancel()
 
 	startTime := time.Now()
@@ -1068,13 +1084,24 @@ func (s *OpenSearchService) RefineSearch(parent context.Context, req RefineReque
 	// Add region filtering
 	finalQuery = addRegionFilter(finalQuery, req.UserRegion)
 
+	queryTimeout, requestTimeout := "5s", 10*time.Second
+	if addressSearch(baseFieldQueries) || len(baseFieldQueries) == 0 {
+		queryTimeout, requestTimeout = "18s", 20*time.Second
+	}
+	for _, refinement := range req.Refinements {
+		if refinement.Field == "address" && strings.TrimSpace(refinement.Value) != "" {
+			queryTimeout, requestTimeout = "18s", 20*time.Second
+			break
+		}
+	}
+
 	// Build search body
 	searchBody := map[string]interface{}{
 		"query":   finalQuery,
 		"size":    size,
 		"from":    from,
 		"_source": true,
-		"timeout": "5s",
+		"timeout": queryTimeout,
 		"sort": []map[string]interface{}{
 			{
 				"_score": map[string]string{
@@ -1088,7 +1115,7 @@ func (s *OpenSearchService) RefineSearch(parent context.Context, req RefineReque
 	log.Printf("Refine search query: %s", string(bodyJSON))
 
 	// Execute search
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, requestTimeout)
 	defer cancel()
 
 	startTime := time.Now()
