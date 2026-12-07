@@ -56,7 +56,30 @@ export function useLinkedPages(token: string | null, size: number) {
       return true;
     }
     try {
-      const data = await searchService.linkedPage(prev.data.search_id, page, size, token, resume, controller.signal);
+      let retries = 0;
+      let data: Snapshot;
+      while (true) {
+        try {
+          data = await searchService.linkedPage(prev.data.search_id, page, size, token, resume, controller.signal);
+          break;
+        } catch (error) {
+          const transient = !(error instanceof ApiError) || [429, 500, 502, 503, 504].includes(error.status);
+          if (resume || controller.signal.aborted || !transient || retries >= 2) throw error;
+          await new Promise<void>((resolve, reject) => {
+            const timer = window.setTimeout(() => {
+              controller.signal.removeEventListener("abort", abort);
+              resolve();
+            }, 1000 * (retries + 1));
+            const abort = () => {
+              window.clearTimeout(timer);
+              reject(new DOMException("Request canceled", "AbortError"));
+            };
+            controller.signal.addEventListener("abort", abort, { once: true });
+            if (controller.signal.aborted) abort();
+          });
+          retries++;
+        }
+      }
       if (controller.signal.aborted) return false;
       remember(data, page);
       return true;
