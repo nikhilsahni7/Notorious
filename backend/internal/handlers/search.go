@@ -108,6 +108,8 @@ func searchFields(query string) []string {
 
 func (h *SearchHandler) Search(c *gin.Context) {
 	started := time.Now()
+	attemptID := uuid.New()
+	var metricUserID *uuid.UUID
 	var req services.SearchRequest
 	var response *services.SearchResponse
 	var session *services.MobileSession
@@ -125,7 +127,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		if req.From > 0 {
 			kind = "pagination"
 		}
-		event := repository.SearchMetric{ID: uuid.New(), Started: started, Type: kind, Kind: "search", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds(), Query: &req.Query}
+		event := repository.SearchMetric{ID: attemptID, UserID: metricUserID, Started: started, Type: kind, Kind: "search", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds(), Query: &req.Query}
 		switch {
 		case c.Request.Context().Err() != nil:
 			event.Outcome = "canceled"
@@ -191,6 +193,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		return
 	}
 	uid := userID.(uuid.UUID)
+	metricUserID = &uid
 
 	user, err := h.userRepo.GetByID(c.Request.Context(), uid)
 	if err != nil {
@@ -284,6 +287,15 @@ func (h *SearchHandler) Search(c *gin.Context) {
 	publishSession := false
 	if isMobileSearch && req.Progressive && req.From == 0 {
 		session, searchErr = h.mobileSessions.Begin(uid.String(), user.Region, mobileNumber)
+		if searchErr != nil {
+			reason := "linked_search_start_failed"
+			if strings.Contains(searchErr.Error(), "account limit") {
+				reason = "account_session_limit"
+			} else if strings.Contains(searchErr.Error(), "global limit") {
+				reason = "global_session_limit"
+			}
+			log.Printf("Linked search rejected attempt_id=%s account_id=%s reason=%s", attemptID, uid, reason)
+		}
 		if searchErr == nil {
 			defer func() {
 				if !publishSession {
@@ -508,6 +520,8 @@ func (h *SearchHandler) MobilePage(c *gin.Context) {
 // RefineSearch allows users to filter existing search results without consuming search credits
 func (h *SearchHandler) RefineSearch(c *gin.Context) {
 	started := time.Now()
+	attemptID := uuid.New()
+	var metricUserID *uuid.UUID
 	var req services.RefineRequest
 	var response *services.SearchResponse
 	var searchErr error
@@ -533,7 +547,7 @@ func (h *SearchHandler) RefineSearch(c *gin.Context) {
 			}
 		}
 		query := strings.Join(parts, " "+req.RefinementOperator+" ")
-		event := repository.SearchMetric{ID: uuid.New(), Started: started, Type: "regular", Kind: "refine", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds(), Query: &query}
+		event := repository.SearchMetric{ID: attemptID, UserID: metricUserID, Started: started, Type: "regular", Kind: "refine", Fields: fields, Version: SearchMetricsVersion, Status: c.Writer.Status(), FirstMS: time.Since(started).Milliseconds(), Query: &query}
 		switch {
 		case c.Request.Context().Err() != nil:
 			event.Outcome = "canceled"
@@ -572,6 +586,7 @@ func (h *SearchHandler) RefineSearch(c *gin.Context) {
 		return
 	}
 	uid := userID.(uuid.UUID)
+	metricUserID = &uid
 
 	// Get user info for region filtering
 	user, err := h.userRepo.GetByID(c.Request.Context(), uid)
