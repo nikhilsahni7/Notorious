@@ -140,7 +140,11 @@ func (h *AuthGinHandler) Login(c *gin.Context) {
 			session.Location = location.GetLocationString()
 		}
 
-		_ = h.sessionRepo.Create(c.Request.Context(), session)
+		if err := h.sessionRepo.Create(c.Request.Context(), session); err != nil {
+			log.Printf("AUTH_LOGIN: failed to create session for user %s: %v", user.ID, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create login session"})
+			return
+		}
 	}
 
 	// Track admin session if user is admin (keep existing logic)

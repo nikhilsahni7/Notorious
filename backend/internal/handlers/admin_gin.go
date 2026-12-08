@@ -931,3 +931,22 @@ func (h *AdminGinHandler) GenerateUserEOD(c *gin.Context) {
 		}
 	}
 }
+
+func (h *AdminGinHandler) GetSearchMetrics(c *gin.Context) {
+	before := time.Now().Add(time.Second)
+	if value := c.Query("before"); value != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cursor"})
+			return
+		}
+		before = parsed
+	}
+	metrics, err := h.searchHistoryRepo.RecentMetrics(c.Request.Context(), before, 100)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load search metrics"})
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"metrics": metrics})
+}

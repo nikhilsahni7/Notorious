@@ -268,3 +268,8 @@ func (r *SearchHistoryRepository) GetTodaySearchesByUserID(ctx context.Context, 
 
 	return histories, rows.Err()
 }
+
+func (r *SearchHistoryRepository) SetTotal(ctx context.Context, id uuid.UUID, total int) error {
+	_, err := r.db.Pool.Exec(ctx, "UPDATE search_history SET total_results = $2 WHERE id = $1", id, total)
+	return err
+}

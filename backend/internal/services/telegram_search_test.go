@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/opensearch-project/opensearch-go/v3"
@@ -19,6 +20,7 @@ type mockTransport func(*http.Request) (*http.Response, error)
 
 func (m mockTransport) RoundTrip(r *http.Request) (*http.Response, error) { return m(r) }
 func TestTelegramSearchExpandsAlternatePhoneAndIDs(t *testing.T) {
+	var mu sync.Mutex
 	var queries []string
 	transport := mockTransport(func(r *http.Request) (*http.Response, error) {
 		var q map[string]interface{}
@@ -26,9 +28,14 @@ func TestTelegramSearchExpandsAlternatePhoneAndIDs(t *testing.T) {
 			t.Error(err)
 		}
 		b, _ := json.Marshal(q)
-		queries = append(queries, string(b))
+		body := string(b)
+		mu.Lock()
+		queries = append(queries, body)
+		mu.Unlock()
+		// Route by content, not arrival order: the direct phone lookup gets
+		// the rich response, expansion stages get the id-only response.
 		result := `{"took":1,"hits":{"total":{"value":1,"relation":"eq"},"hits":[{"_score":1,"_source":{"id":"master123"}}]}}`
-		if len(queries) == 1 {
+		if strings.Contains(body, `"mobile":"1234567890"`) {
 			result = `{"took":1,"hits":{"total":{"value":1,"relation":"eq"},"hits":[{"_score":1,"_source":{"id":"master123","mobile":"1234567890","alt":"5555555555"}}]}}`
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(result))}, nil
@@ -45,14 +52,15 @@ func TestTelegramSearchExpandsAlternatePhoneAndIDs(t *testing.T) {
 	if result.Hits.Total.Value != 1 || len(queries) != 4 {
 		t.Fatalf("unexpected result: %+v, %d queries", result, len(queries))
 	}
-	if !strings.Contains(queries[0], `"alt"`) || !strings.Contains(queries[0], `"mobile"`) {
-		t.Fatalf("phone lookup must include mobile and alt: %s", queries[0])
+	joined := strings.Join(queries, "\n")
+	if !strings.Contains(joined, `"mobile":"1234567890"`) || !strings.Contains(joined, `"alt":"1234567890"`) {
+		t.Fatalf("phone lookup must include mobile and alt: %v", queries)
 	}
-	if !strings.Contains(queries[1], `"terms":{"id":["master123"]}`) || !strings.Contains(queries[2], "5555555555") || !strings.Contains(queries[3], "5555555555") {
+	if !strings.Contains(joined, `"terms":{"id":["master123"]}`) || !strings.Contains(joined, "5555555555") {
 		t.Fatalf("alternate expansion missing: %v", queries)
 	}
-	if !strings.Contains(queries[3], "delhi-ncr") {
-		t.Fatalf("region missing: %s", queries[3])
+	if !strings.Contains(joined, "delhi-ncr") {
+		t.Fatalf("region missing: %v", queries)
 	}
 
 }
@@ -185,17 +193,32 @@ func TestTelegramSearchFallsBackToDirectMatchesOnExpansionTimeout(t *testing.T) 
 		{name: "results upstream error", failStage: 4, upstream: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
 			calls := 0
 			transport := mockTransport(func(r *http.Request) (*http.Response, error) {
+				raw, _ := io.ReadAll(r.Body)
+				body := string(raw)
+				mu.Lock()
 				calls++
-				if calls == tc.failStage {
+				mu.Unlock()
+				// Fail by request shape, not arrival order: the documents and
+				// first-alternates hops run concurrently. Shapes are disjoint
+				// by terms combination: documents=id-only, alternates=
+				// phone-only, results=id+phone, direct=singular terms.
+				hasTermsID := strings.Contains(body, `"terms":{"id"`)
+				hasTermsPhone := strings.Contains(body, `"terms":{"mobile"`) || strings.Contains(body, `"terms":{"alt"`)
+				isDocuments := hasTermsID && !hasTermsPhone
+				isAlternates := hasTermsPhone && !hasTermsID
+				isResults := hasTermsID && hasTermsPhone
+				shouldFail := (tc.failStage == 2 && isDocuments) || (tc.failStage == 3 && isAlternates) || (tc.failStage == 4 && isResults)
+				if shouldFail {
 					if tc.upstream {
 						return nil, errors.New("context deadline exceeded")
 					}
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"timed_out":true,"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`))}, nil
 				}
-				body := `{"hits":{"total":{"value":1,"relation":"eq"},"hits":[{"_score":1,"_source":{"id":"master123","mobile":"9876543210","alt":"5555555555","email":"user@example.com"}}]}}`
-				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+				respBody := `{"hits":{"total":{"value":1,"relation":"eq"},"hits":[{"_score":1,"_source":{"id":"master123","mobile":"9876543210","alt":"5555555555","email":"user@example.com"}}]}}`
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(respBody))}, nil
 			})
 			client, err := opensearchapi.NewClient(opensearchapi.Config{Client: opensearch.Config{Addresses: []string{"http://localhost:9200"}, Transport: transport}})
 			if err != nil {
@@ -209,8 +232,14 @@ func TestTelegramSearchFallsBackToDirectMatchesOnExpansionTimeout(t *testing.T) 
 			if !result.Partial || len(result.Hits.Hits) != 1 || result.Hits.Total.Value != 1 {
 				t.Fatalf("unexpected fallback result: %+v", result)
 			}
-			if result.Hits.Hits[0].Source.Email != "user@example.com" || calls != tc.failStage {
-				t.Fatalf("unexpected fallback payload or call count: %+v calls=%d", result.Hits.Hits[0].Source, calls)
+			if result.Hits.Hits[0].Source.Email != "user@example.com" {
+				t.Fatalf("unexpected fallback payload: %+v calls=%d", result.Hits.Hits[0].Source, calls)
+			}
+			// direct + concurrent(documents, alternates-r1) [+ results];
+			// round 2 never fires here (no new phones beyond round one).
+			wantCalls := map[int]int{2: 3, 3: 3, 4: 4}[tc.failStage]
+			if calls != wantCalls {
+				t.Fatalf("unexpected call count: got %d want %d", calls, wantCalls)
 			}
 		})
 	}

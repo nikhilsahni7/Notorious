@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -48,12 +49,13 @@ type Document struct {
 }
 
 type SearchRequest struct {
-	Query      string   `json:"query"`
-	Fields     []string `json:"fields"`
-	AndOr      string   `json:"and_or"` // "AND" or "OR"
-	Size       int      `json:"size"`
-	From       int      `json:"from"`        // Pagination offset
-	UserRegion string   `json:"user_region"` // User's region for filtering: "pan-india" or "delhi-ncr"
+	Progressive bool     `json:"progressive,omitempty"`
+	Query       string   `json:"query"`
+	Fields      []string `json:"fields"`
+	AndOr       string   `json:"and_or"` // "AND" or "OR"
+	Size        int      `json:"size"`
+	From        int      `json:"from"`        // Pagination offset
+	UserRegion  string   `json:"user_region"` // User's region for filtering: "pan-india" or "delhi-ncr"
 }
 
 // Refinement represents a single field-value filter to apply
@@ -73,16 +75,18 @@ type RefineRequest struct {
 	UserRegion         string       `json:"user_region"`         // User's region for filtering
 }
 
+type DocumentHit = struct {
+	Source Document `json:"_source"`
+	Score  float64  `json:"_score"`
+}
+
 type SearchResponse struct {
 	Partial bool `json:"partial,omitempty"`
 	Hits    struct {
 		Total struct {
 			Value int `json:"value"`
 		} `json:"total"`
-		Hits []struct {
-			Source Document `json:"_source"`
-			Score  float64  `json:"_score"`
-		} `json:"hits"`
+		Hits []DocumentHit `json:"hits"`
 	} `json:"hits"`
 	Took int `json:"took"`
 }
@@ -280,32 +284,34 @@ func (s *OpenSearchService) TransformDocument(rawDoc map[string]interface{}) Doc
 		Region:             "pan-india", // Default region
 	}
 
-	// Map fields, dropping _id and circle
+	// Map fields, dropping _id and circle. All values are trimmed: source
+	// data contains padded values (e.g. " 7257098563 ") which would
+	// otherwise break exact keyword matching downstream.
 	if val, ok := rawDoc["mobile"].(string); ok {
-		doc.Mobile = val
+		doc.Mobile = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["name"].(string); ok {
-		doc.Name = val
+		doc.Name = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["fname"].(string); ok {
-		doc.Fname = val
+		doc.Fname = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["address"].(string); ok {
-		doc.Address = val
-		doc.AltAddress = val // Copy address to alt_address
+		doc.Address = strings.TrimSpace(val)
+		doc.AltAddress = doc.Address // Copy address to alt_address
 	}
 	if val, ok := rawDoc["alt"].(string); ok {
-		doc.Alt = val
+		doc.Alt = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["id"].(string); ok {
-		doc.ID = val
+		doc.ID = strings.TrimSpace(val)
 	}
 	// Explicitly handle oid - if present in rawDoc, use it, otherwise leave empty
 	if val, ok := rawDoc["oid"].(string); ok && val != "" {
-		doc.OID = val
+		doc.OID = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["email"].(string); ok {
-		doc.Email = val
+		doc.Email = strings.TrimSpace(val)
 	}
 	if val, ok := rawDoc["_id"].(map[string]interface{}); ok {
 		if oid, ok := val["$oid"].(string); ok && oid != "" {
@@ -362,6 +368,30 @@ func generateDocumentID(doc Document) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// paddedTermClauses covers source records stored with stray surrounding
+// whitespace (e.g. " 7257098563 "). TransformDocument trims new writes;
+// these variants keep exact-match behavior working for legacy rows.
+func paddedTermClauses(field string, values ...string) []map[string]interface{} {
+	seen := make(map[string]bool)
+	clauses := make([]map[string]interface{}, 0, len(values)*4)
+	add := func(v string) {
+		if v == "" || seen[v] {
+			return
+		}
+		seen[v] = true
+		clauses = append(clauses, map[string]interface{}{
+			"term": map[string]interface{}{field: v},
+		})
+	}
+	for _, value := range values {
+		add(value)
+		add(" " + value)
+		add(value + " ")
+		add(" " + value + " ")
+	}
+	return clauses
+}
+
 // buildFieldQuery creates the appropriate query based on field type
 // Uses STRICT EXACT matching - NO fuzzy/partial matches for names
 // Phone numbers support prefix for typing partial numbers
@@ -369,67 +399,51 @@ func buildFieldQuery(field, value string) map[string]interface{} {
 	value = strings.TrimSpace(value)
 	valueLower := strings.ToLower(value)
 
-	// Phone number fields (mobile, alt) - exact term or prefix
+	// Phone numbers support prefix for typing partial numbers
 	if field == "mobile" || field == "alt" {
-		// Exact match or prefix for typing partial numbers
+		// Exact match (plus padded legacy variants) or prefix for typing partial numbers
+		shouldClause := paddedTermClauses(field, valueLower)
+		shouldClause = append(shouldClause, map[string]interface{}{
+			// Prefix for partial numbers
+			"prefix": map[string]interface{}{
+				field: valueLower,
+			},
+		})
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					{
-						// Exact match
-						"term": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-					{
-						// Prefix for partial numbers
-						"prefix": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-				},
+				"should":               shouldClause,
 				"minimum_should_match": 1,
 			},
 		}
 	}
 
-	// ID field - exact term or prefix
+	// ID field - exact term (plus padded legacy variants) or prefix
 	if field == "id" || field == "oid" {
+		shouldClause := paddedTermClauses(field, valueLower)
+		shouldClause = append(shouldClause, map[string]interface{}{
+			"prefix": map[string]interface{}{
+				field: valueLower,
+			},
+		})
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					{
-						"term": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-					{
-						"prefix": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-				},
+				"should":               shouldClause,
 				"minimum_should_match": 1,
 			},
 		}
 	}
 
-	// Email field - exact term or prefix
+	// Email field - exact term (plus padded legacy variants) or prefix
 	if field == "email" {
+		shouldClause := paddedTermClauses(field, valueLower)
+		shouldClause = append(shouldClause, map[string]interface{}{
+			"prefix": map[string]interface{}{
+				field: valueLower,
+			},
+		})
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should": []map[string]interface{}{
-					{
-						"term": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-					{
-						"prefix": map[string]interface{}{
-							field: valueLower,
-						},
-					},
-				},
+				"should":               shouldClause,
 				"minimum_should_match": 1,
 			},
 		}
@@ -606,6 +620,16 @@ func parseFieldQuery(query string, operator string) []map[string]string {
 	return result
 }
 
+// addressSearch checks the parsed fields used by the regular search path.
+func addressSearch(fields []map[string]string) bool {
+	for _, field := range fields {
+		if value, ok := field["address"]; ok && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // addRegionFilter adds region-based filtering to the query
 // - pan-india users: can search ALL data (pan-india + delhi-ncr)
 // - delhi-ncr users: can ONLY search delhi-ncr data
@@ -634,6 +658,11 @@ func addRegionFilter(query map[string]interface{}, userRegion string) map[string
 		query = map[string]interface{}{
 			"bool": boolQuery,
 		}
+	}
+
+	// Adding a filter changes the default for a should-only bool from one to zero.
+	if _, hasShould := boolQuery["should"]; hasShould && boolQuery["must"] == nil && boolQuery["filter"] == nil && boolQuery["minimum_should_match"] == nil {
+		boolQuery["minimum_should_match"] = 1
 	}
 
 	if userRegion == "delhi-ncr" {
@@ -672,7 +701,7 @@ func addRegionFilter(query map[string]interface{}, userRegion string) map[string
 	return query
 }
 
-func (s *OpenSearchService) Search(req SearchRequest) (*SearchResponse, error) {
+func (s *OpenSearchService) Search(parent context.Context, req SearchRequest) (*SearchResponse, error) {
 	// Parse query for field:value syntax
 	fieldQueries := parseFieldQuery(req.Query, req.AndOr)
 
@@ -728,6 +757,11 @@ func (s *OpenSearchService) Search(req SearchRequest) (*SearchResponse, error) {
 	// Add region filtering based on user's region
 	query = addRegionFilter(query, req.UserRegion)
 
+	queryTimeout, requestTimeout := "5s", 10*time.Second
+	if addressSearch(fieldQueries) || (len(fieldQueries) == 0 && slices.Contains(req.Fields, "address")) {
+		queryTimeout, requestTimeout = "18s", 20*time.Second
+	}
+
 	// Limit results to 50 per page for better performance
 	size := req.Size
 	if size <= 0 || size > 100 {
@@ -745,7 +779,7 @@ func (s *OpenSearchService) Search(req SearchRequest) (*SearchResponse, error) {
 		"size":    size,
 		"from":    from, // Pagination offset
 		"_source": true,
-		"timeout": "5s", // Fail fast if query takes too long
+		"timeout": queryTimeout,
 		"sort": []map[string]interface{}{
 			{
 				"_score": map[string]string{
@@ -761,7 +795,7 @@ func (s *OpenSearchService) Search(req SearchRequest) (*SearchResponse, error) {
 	log.Printf("Search query: %s", string(bodyJSON))
 
 	// Create context with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, requestTimeout)
 	defer cancel()
 
 	startTime := time.Now()
@@ -782,12 +816,16 @@ func (s *OpenSearchService) Search(req SearchRequest) (*SearchResponse, error) {
 		return nil, fmt.Errorf("error searching: %v", err)
 	}
 
+	if (resp.Timeout || resp.Shards.Failed > 0) && len(resp.Hits.Hits) == 0 {
+		return nil, fmt.Errorf("search ended before matches were confirmed")
+	}
 	log.Printf("Search completed in %v (OpenSearch took: %dms, total hits: %d)",
 		queryDuration, resp.Took, resp.Hits.Total.Value)
 
 	// Map the SDK response into our SearchResponse struct
 	result := &SearchResponse{
-		Took: resp.Took,
+		Took:    resp.Took,
+		Partial: resp.Timeout || resp.Shards.Failed > 0,
 	}
 
 	result.Hits.Total.Value = resp.Hits.Total.Value
@@ -894,348 +932,6 @@ func isValidMasterID(masterID string) bool {
 	return true
 }
 
-// ComprehensiveMobileSearch performs an extensive search when searching by mobile number
-// It searches for:
-// 1. Direct matches in mobile and alt fields
-// 2. All records associated with the master ID (oid) of found records
-// 3. Records with matching name, fname, and address from initial results
-func (s *OpenSearchService) ComprehensiveMobileSearch(mobileNumber string, size int, userRegion string) (*SearchResponse, error) {
-	mobileNumber = strings.TrimSpace(mobileNumber)
-	if mobileNumber == "" {
-		return nil, fmt.Errorf("mobile number cannot be empty")
-	}
-
-	if size <= 0 || size > 100 {
-		size = 50
-	}
-
-	// Step 1: Search for the mobile number in both mobile and alt fields
-	initialQuery := map[string]interface{}{
-		"bool": map[string]interface{}{
-			"should": []map[string]interface{}{
-				{
-					"term": map[string]interface{}{
-						"mobile": strings.ToLower(mobileNumber),
-					},
-				},
-				{
-					"term": map[string]interface{}{
-						"alt": strings.ToLower(mobileNumber),
-					},
-				},
-			},
-			"minimum_should_match": 1,
-		},
-	}
-
-	// Add region filtering to initial query
-	initialQuery = addRegionFilter(initialQuery, userRegion)
-
-	initialSearchBody := map[string]interface{}{
-		"query":   initialQuery,
-		"size":    size,
-		"_source": true,
-		"timeout": "5s",
-	}
-
-	bodyJSON, _ := json.Marshal(initialSearchBody)
-	log.Printf("Comprehensive mobile search - Initial query: %s", string(bodyJSON))
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	// Execute initial search
-	initialResp, err := s.api.Search(
-		ctx,
-		&opensearchapi.SearchReq{
-			Indices: s.cfg.OpenSearchIndices, // Search across all configured indices
-			Body:    bytes.NewReader(bodyJSON),
-			Params: opensearchapi.SearchParams{
-				RequestCache: opensearchapi.ToPointer(true),
-			},
-		},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("initial mobile search failed: %v", err)
-	}
-
-	// Collect unique values for comprehensive search
-	masterIDSet := make(map[string]bool)
-	nameSet := make(map[string]bool)
-	fnameSet := make(map[string]bool)
-	addressSet := make(map[string]bool)
-
-	// Track filtered IDs for logging
-	invalidMasterIDs := []string{}
-
-	// Parse initial results
-	var initialDocs []Document
-	for _, hit := range initialResp.Hits.Hits {
-		var doc Document
-		if err := json.Unmarshal(hit.Source, &doc); err != nil {
-			continue
-		}
-		initialDocs = append(initialDocs, doc)
-
-		// Collect master IDs (ID field) - only valid, non-masked IDs
-		if doc.ID != "" {
-			if isValidMasterID(doc.ID) {
-				masterIDSet[doc.ID] = true
-			} else {
-				// Only add to invalid list if not already there
-				alreadyInvalid := false
-				for _, inv := range invalidMasterIDs {
-					if inv == doc.ID {
-						alreadyInvalid = true
-						break
-					}
-				}
-				if !alreadyInvalid {
-					invalidMasterIDs = append(invalidMasterIDs, doc.ID)
-				}
-			}
-		}
-
-		// Always collect names, father names, and addresses
-		// We'll decide later whether to use them based on Master ID availability
-		if doc.Name != "" {
-			nameSet[strings.ToLower(strings.TrimSpace(doc.Name))] = true
-		}
-		if doc.Fname != "" {
-			fnameSet[strings.ToLower(strings.TrimSpace(doc.Fname))] = true
-		}
-		if doc.Address != "" {
-			addressSet[strings.ToLower(strings.TrimSpace(doc.Address))] = true
-		}
-	}
-
-	// Log Master ID filtering
-	if len(invalidMasterIDs) > 0 {
-		log.Printf("Filtered out %d invalid/masked Master IDs (unique): %v", len(invalidMasterIDs), invalidMasterIDs)
-	}
-	if len(masterIDSet) > 0 {
-		// Convert map to slice for logging (deduplicated)
-		uniqueMasterIDs := make([]string, 0, len(masterIDSet))
-		for id := range masterIDSet {
-			uniqueMasterIDs = append(uniqueMasterIDs, id)
-		}
-		log.Printf("Using %d unique Master ID(s) for comprehensive search: %v", len(uniqueMasterIDs), uniqueMasterIDs)
-	}
-
-	// If no initial results, return empty response
-	if len(initialDocs) == 0 {
-		return &SearchResponse{
-			Took: initialResp.Took,
-			Hits: struct {
-				Total struct {
-					Value int `json:"value"`
-				} `json:"total"`
-				Hits []struct {
-					Source Document `json:"_source"`
-					Score  float64  `json:"_score"`
-				} `json:"hits"`
-			}{
-				Total: struct {
-					Value int `json:"value"`
-				}{Value: 0},
-				Hits: []struct {
-					Source Document `json:"_source"`
-					Score  float64  `json:"_score"`
-				}{},
-			},
-		}, nil
-	}
-
-	// Step 2: Build comprehensive query with all collected data
-	var comprehensiveShould []map[string]interface{}
-
-	// Add original mobile/alt search with highest boost
-	comprehensiveShould = append(comprehensiveShould, map[string]interface{}{
-		"bool": map[string]interface{}{
-			"should": []map[string]interface{}{
-				{
-					"term": map[string]interface{}{
-						"mobile": strings.ToLower(mobileNumber),
-					},
-				},
-				{
-					"term": map[string]interface{}{
-						"alt": strings.ToLower(mobileNumber),
-					},
-				},
-			},
-			"minimum_should_match": 1,
-			"boost":                3.0, // Highest boost for direct mobile matches
-		},
-	})
-
-	// Add master ID searches (using ID field) - this is the most important
-	// Use prefix search to handle Master IDs with suffixes (e.g., 718834428718M, 718834428718A)
-	if len(masterIDSet) > 0 {
-		for masterID := range masterIDSet {
-			// For each Master ID, search for exact match OR prefix match
-			comprehensiveShould = append(comprehensiveShould, map[string]interface{}{
-				"bool": map[string]interface{}{
-					"should": []map[string]interface{}{
-						{
-							"term": map[string]interface{}{
-								"id": masterID,
-							},
-						},
-						{
-							"prefix": map[string]interface{}{
-								"id": masterID, // This will match 718834428718, 718834428718M, 718834428718A, etc.
-							},
-						},
-					},
-					"minimum_should_match": 1,
-					"boost":                2.0, // High boost for master ID matches
-				},
-			})
-		}
-
-		log.Printf("Master ID search will include prefix matching for suffixes (e.g., M, A, B)")
-	}
-
-	// Only add name/fname/address searches if we don't have Master IDs
-	// IMPORTANT: When no Master ID, we require EXACT matches for ALL fields together
-	// This prevents too many unrelated results from partial name matches
-	if len(masterIDSet) == 0 {
-		log.Printf("⚠️ No valid Master IDs found. Using exact name+fname+address matching to prevent false positives.")
-
-		// For each unique combination from initial results, create a query that requires
-		// ALL fields to match (name AND fname AND address)
-		for _, doc := range initialDocs {
-			if doc.Name != "" && doc.Fname != "" && doc.Address != "" {
-				// Create a bool query that requires ALL three fields to match exactly
-				exactMatchQuery := map[string]interface{}{
-					"bool": map[string]interface{}{
-						"must": []map[string]interface{}{
-							{
-								"term": map[string]interface{}{
-									"name": map[string]interface{}{
-										"value":            strings.ToLower(strings.TrimSpace(doc.Name)),
-										"case_insensitive": true,
-									},
-								},
-							},
-							{
-								"term": map[string]interface{}{
-									"fname": map[string]interface{}{
-										"value":            strings.ToLower(strings.TrimSpace(doc.Fname)),
-										"case_insensitive": true,
-									},
-								},
-							},
-							{
-								"term": map[string]interface{}{
-									"address": map[string]interface{}{
-										"value":            strings.ToLower(strings.TrimSpace(doc.Address)),
-										"case_insensitive": true,
-									},
-								},
-							},
-						},
-						"boost": 1.5,
-					},
-				}
-				comprehensiveShould = append(comprehensiveShould, exactMatchQuery)
-			}
-		}
-
-		log.Printf("Added %d exact match queries (name+fname+address combinations)", len(comprehensiveShould)-1)
-	}
-
-	comprehensiveQuery := map[string]interface{}{
-		"bool": map[string]interface{}{
-			"should":               comprehensiveShould,
-			"minimum_should_match": 1,
-		},
-	}
-
-	// Add region filtering to comprehensive query
-	comprehensiveQuery = addRegionFilter(comprehensiveQuery, userRegion)
-
-	// Use a larger size for comprehensive search to ensure we get all Master ID matches
-	// OpenSearch can handle up to 10000 results
-	comprehensiveSize := 100 // When no Master ID, use smaller size since we're doing exact matching
-	if len(masterIDSet) > 0 {
-		// If we have Master IDs, we want to get ALL records with those IDs
-		comprehensiveSize = 500
-	}
-
-	// Cap the track_total_hits to prevent showing inflated counts
-	// This ensures we don't show "10000 results" when we only return the limited results
-	trackTotalHits := comprehensiveSize
-
-	comprehensiveSearchBody := map[string]interface{}{
-		"query":            comprehensiveQuery,
-		"size":             comprehensiveSize,
-		"track_total_hits": trackTotalHits, // Cap total count to prevent showing inflated numbers
-		"_source":          true,
-		"timeout":          "10s",
-		"sort": []map[string]interface{}{
-			{
-				"_score": map[string]string{
-					"order": "desc",
-				},
-			},
-		},
-	}
-
-	comprehensiveBodyJSON, _ := json.Marshal(comprehensiveSearchBody)
-
-	// Log what's actually in the query
-	nameCount := 0
-	fnameCount := 0
-	addressCount := 0
-	if len(masterIDSet) == 0 {
-		// Only count these if they're actually in the query
-		nameCount = len(nameSet)
-		fnameCount = len(fnameSet)
-		addressCount = len(addressSet)
-	}
-
-	log.Printf("Comprehensive mobile search - Query includes: %d Master IDs, %d names, %d fnames, %d addresses (size: %d, track_total_hits: %d)",
-		len(masterIDSet), nameCount, fnameCount, addressCount, comprehensiveSize, trackTotalHits)
-
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel2()
-
-	// Execute comprehensive search
-	comprehensiveResp, err := s.api.Search(
-		ctx2,
-		&opensearchapi.SearchReq{
-			Indices: s.cfg.OpenSearchIndices, // Search across all configured indices
-			Body:    bytes.NewReader(comprehensiveBodyJSON),
-			Params: opensearchapi.SearchParams{
-				RequestCache: opensearchapi.ToPointer(true),
-			},
-		},
-	)
-	if err != nil {
-		log.Printf("Comprehensive search failed, falling back to initial results: %v", err)
-		// Fall back to initial results
-		return s.convertToSearchResponse(initialResp)
-	}
-
-	log.Printf("Comprehensive mobile search completed - returned %d out of %d total matching results (track_total_hits capped at %d)",
-		len(comprehensiveResp.Hits.Hits), comprehensiveResp.Hits.Total.Value, trackTotalHits)
-
-	// If we got fewer results than expected with Master ID, log for debugging
-	if len(masterIDSet) > 0 && comprehensiveResp.Hits.Total.Value < 60 {
-		log.Printf("WARNING: Expected more results with Master ID. Got %d, size was %d",
-			comprehensiveResp.Hits.Total.Value, comprehensiveSize)
-	}
-
-	// Additional logging if we hit the track_total_hits limit
-	if comprehensiveResp.Hits.Total.Value >= trackTotalHits {
-		log.Printf("⚠️ NOTICE: Total hits reached the track_total_hits limit (%d). Actual total may be higher.", trackTotalHits)
-	}
-
-	return s.convertToSearchResponse(comprehensiveResp)
-}
-
 // Helper function to convert opensearchapi response to our SearchResponse
 func (s *OpenSearchService) convertToSearchResponse(resp *opensearchapi.SearchResp) (*SearchResponse, error) {
 	result := &SearchResponse{
@@ -1262,7 +958,7 @@ func (s *OpenSearchService) convertToSearchResponse(resp *opensearchapi.SearchRe
 
 // RefineSearch performs a refined search by combining base query with additional filters
 // This allows users to progressively narrow down search results without consuming search limits
-func (s *OpenSearchService) RefineSearch(req RefineRequest) (*SearchResponse, error) {
+func (s *OpenSearchService) RefineSearch(parent context.Context, req RefineRequest) (*SearchResponse, error) {
 	// Validate base query
 	if req.BaseQuery == "" {
 		return nil, errors.New("base query cannot be empty")
@@ -1388,13 +1084,24 @@ func (s *OpenSearchService) RefineSearch(req RefineRequest) (*SearchResponse, er
 	// Add region filtering
 	finalQuery = addRegionFilter(finalQuery, req.UserRegion)
 
+	queryTimeout, requestTimeout := "5s", 10*time.Second
+	if addressSearch(baseFieldQueries) || len(baseFieldQueries) == 0 {
+		queryTimeout, requestTimeout = "18s", 20*time.Second
+	}
+	for _, refinement := range req.Refinements {
+		if refinement.Field == "address" && strings.TrimSpace(refinement.Value) != "" {
+			queryTimeout, requestTimeout = "18s", 20*time.Second
+			break
+		}
+	}
+
 	// Build search body
 	searchBody := map[string]interface{}{
 		"query":   finalQuery,
 		"size":    size,
 		"from":    from,
 		"_source": true,
-		"timeout": "5s",
+		"timeout": queryTimeout,
 		"sort": []map[string]interface{}{
 			{
 				"_score": map[string]string{
@@ -1408,7 +1115,7 @@ func (s *OpenSearchService) RefineSearch(req RefineRequest) (*SearchResponse, er
 	log.Printf("Refine search query: %s", string(bodyJSON))
 
 	// Execute search
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, requestTimeout)
 	defer cancel()
 
 	startTime := time.Now()
@@ -1429,6 +1136,9 @@ func (s *OpenSearchService) RefineSearch(req RefineRequest) (*SearchResponse, er
 		return nil, fmt.Errorf("error refining search: %v", err)
 	}
 
+	if resp.Timeout || resp.Shards.Failed > 0 {
+		return nil, fmt.Errorf("refinement did not finish")
+	}
 	log.Printf("Refine search completed in %v (OpenSearch took: %dms, total hits: %d)",
 		queryDuration, resp.Took, resp.Hits.Total.Value)
 

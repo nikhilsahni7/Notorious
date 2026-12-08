@@ -3,10 +3,13 @@ package main
 // CI trigger: backend deploy test.
 import (
 	"context"
+	"errors"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"notorious-backend/internal/config"
@@ -96,6 +99,7 @@ func main() {
 			userHandler = handlers.NewUserGinHandler(searchHistoryRepo, metadataRepo, sessionRepo, notificationRepo)
 			userPasswordHandler = handlers.NewUserPasswordGinHandler(passwordChangeRepo, userRepo)
 			searchHandler = handlers.NewSearchHandler(services.NewOpenSearchService(cfg), userRepo, searchHistoryRepo, notificationSvc)
+			searchHandler.SetSearchMetrics(repository.NewSearchMetrics(db))
 
 			// Initialize chat system
 			chatRepo := repository.NewChatRepository(db)
@@ -210,6 +214,7 @@ func main() {
 
 			// Search history
 			adminRoutes.GET("/search-history", adminHandler.GetSearchHistory)
+			adminRoutes.GET("/search-metrics", adminHandler.GetSearchMetrics)
 			adminRoutes.GET("/users/:id/search-history", adminHandler.GetUserSearchHistory)
 
 			// Session management
@@ -291,7 +296,11 @@ func main() {
 			internal.Use(gin.Recovery())
 			internal.POST("/internal/telegram/search", middleware.NewRateLimiter(120, time.Minute).Limit(), searchHandler.TelegramSearch(secret))
 			internal.POST("/internal/telegram/admin/search", searchHandler.TelegramAdminSearch(secret))
-			listener, err := net.Listen("tcp", "127.0.0.1:8081")
+			internalAddr := os.Getenv("INTERNAL_LISTEN_ADDR")
+			if internalAddr == "" {
+				internalAddr = "127.0.0.1:8081"
+			}
+			listener, err := net.Listen("tcp", internalAddr)
 			if err != nil {
 				log.Fatalf("cannot start private search listener: %v", err)
 			}
@@ -302,6 +311,10 @@ func main() {
 				}
 			}()
 		}
+		pages := r.Group("/search/sessions", authMiddleware.AuthRequired(), middleware.NewRateLimiter(300, time.Minute).Limit())
+		pages.GET("/:session", searchHandler.MobilePage)
+		pages.DELETE("/:session", searchHandler.MobilePage)
+		pages.POST("/:session/continue", searchHandler.MobilePage)
 		searchRoutes := r.Group("/search")
 		// Rate limit search (100 per minute per IP)
 		searchRoutes.Use(authMiddleware.AuthRequired(), middleware.SearchRateLimiter())
@@ -320,5 +333,21 @@ func main() {
 	}
 
 	log.Printf("Server starting on port %s", port)
-	r.Run(":" + port)
+	srv := &http.Server{Addr: ":" + port, Handler: r}
+	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- srv.ListenAndServe() }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Public API listener failed: %v", err)
+		}
+	case <-stopping.Done():
+		ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("Public API shutdown: %v", err)
+		}
+	}
 }
