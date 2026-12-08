@@ -120,7 +120,7 @@ export default function SearchPage() {
   const partial = view?.data.partial ?? basePartial;
   const searchTime = view?.data.took_ms ?? baseSearchTime;
   const draftQuery = formatSearchQuery(searchFields, operator);
-  const runningQuery = loading ? pendingQuery : view?.data.state === "running" && !view.interrupted ? baseQuery : "";
+  const runningQuery = loading ? pendingQuery : view?.data.state === "running" && !view.interrupted && !view.expired ? baseQuery : "";
   const sameSearchRunning = Boolean(runningQuery && runningQuery === draftQuery);
   const replacingSearch = Boolean(runningQuery && draftQuery && !sameSearchRunning);
   const focusResults = () => requestAnimationFrame(() => {
@@ -140,7 +140,10 @@ export default function SearchPage() {
             ...lastSearch.fields,
             oid: lastSearch.fields.oid ?? "",
           });
-          if (lastSearch.linked) remember(lastSearch.linked, lastSearch.page || 1);
+          if (lastSearch.linked) {
+            remember(lastSearch.linked, lastSearch.page || 1);
+            void loadLinked(lastSearch.page || 1, false, true);
+          }
           setHasCompletedResponse(!lastSearch.partial);
           setOperator(lastSearch.operator);
           setBaseQuery(formatSearchQuery(lastSearch.fields, lastSearch.operator));
@@ -155,7 +158,30 @@ export default function SearchPage() {
         }
       }
     }
-  }, [isLoading, token, savedKey, remember]);
+  }, [isLoading, token, savedKey, remember, loadLinked]);
+
+  // Keep the browser snapshot in step with confirmed linked results.
+  useEffect(() => {
+    if (!savedKey || !view || view.expired || view.interrupted) return;
+    try {
+      const raw = localStorage.getItem(savedKey);
+      if (!raw) return;
+      const saved: LastSearchData = JSON.parse(raw);
+      if (saved.linked?.search_id !== view.data.search_id) return;
+      localStorage.setItem(savedKey, JSON.stringify({
+        ...saved,
+        linked: view.data,
+        results: view.data.results,
+        totalResults: view.data.total,
+        searchTime: view.data.took_ms,
+        partial: view.data.partial,
+        page: view.page,
+        timestamp: Date.now(),
+      }));
+    } catch {
+      // Search results remain available in memory if browser storage is unavailable.
+    }
+  }, [savedKey, view]);
 
   useEffect(() => {
     if (!isLoading && !token) {
@@ -769,7 +795,7 @@ export default function SearchPage() {
 
         <div ref={resultTop} tabIndex={-1} className="scroll-mt-3 outline-none" aria-label="Search results" />
         {view ? (
-          <LinkedProgressPanel progress={view.data} interrupted={view.interrupted} page={retryPage ?? undefined}
+          <LinkedProgressPanel progress={view.data} interrupted={view.interrupted} expired={view.expired} page={retryPage ?? undefined}
             onRetry={view.expired || view.data.state === "failed" ? () => void executeSearch(1) :
               view.interrupted || view.data.state === "paused" ? () => {
                 const target = retryPage ?? view.page;

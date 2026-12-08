@@ -90,7 +90,8 @@ export function useLinkedPages(token: string | null, size: number) {
       return true;
     } catch (e) {
       if (!controller.signal.aborted) {
-        display({...prev, interrupted: true, expired: e instanceof ApiError && [403, 404, 410].includes(e.status)});
+        const expired = e instanceof ApiError && [404, 410].includes(e.status);
+        display({...prev, interrupted: !expired, expired});
       }
       return false;
     } finally {
@@ -99,7 +100,7 @@ export function useLinkedPages(token: string | null, size: number) {
   }, [display, remember, size, token]);
 
   useEffect(() => {
-    if (pending || !view || view.data.state !== "running" || view.interrupted) return;
+    if (pending || !view || view.data.state !== "running" || view.interrupted || view.expired) return;
     const timer = window.setTimeout(() => { void load(view.page, false, true); }, 1250);
     return () => clearTimeout(timer);
   }, [load, view, pending]);

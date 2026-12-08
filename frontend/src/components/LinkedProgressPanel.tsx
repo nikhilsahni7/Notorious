@@ -6,17 +6,18 @@ import { linkedStages } from "./linkedStages";
 interface Props {
   progress?: LinkedProgress;
   interrupted?: boolean;
+  expired?: boolean;
   page?: number;
   onRetry?: () => void;
 }
 
-export function LinkedProgressPanel({ progress, interrupted, page, onRetry }: Props) {
+export function LinkedProgressPanel({ progress, interrupted, expired, page, onRetry }: Props) {
   const paused = progress?.state === "paused";
   const complete = progress?.state === "complete";
   const stopped = interrupted || progress?.state === "failed";
-  const title = stopped ? "Search interrupted" : paused ? "Linked search paused" : complete ? "Linked search complete" :
+  const title = expired ? "Saved search results" : stopped ? "Search interrupted" : paused ? "Linked search paused" : complete ? "Linked search complete" :
     linkedStages[progress?.stage ?? 0]?.title ?? "Checking linked records";
-  const subtitle = stopped ? (page && page > 1 ? `Page ${page} hasn’t loaded. Your current page is still available.` : "The search ended before all matches could be confirmed. Try again to check this search.") :
+  const subtitle = expired ? "These saved results are available. Search again to continue or see updated results." : stopped ? (page && page > 1 ? `Page ${page} hasn’t loaded. Your current page is still available.` : "The search ended before all matches could be confirmed. Try again to check this search.") :
     paused ? "Your confirmed matches are ready. Continue from the last batch to check for more." :
     complete ? null : progress ? "You can browse the matches found so far." : "Checking the mobile and alternate number fields.";
   const StatusIcon = stopped ? CircleAlert : paused ? CirclePause : complete ? CircleCheck : Radar;
@@ -33,13 +34,13 @@ export function LinkedProgressPanel({ progress, interrupted, page, onRetry }: Pr
         <span className="text-base font-semibold tabular-nums text-cyan-200">{progress.counts.reduce((sum, count) => sum + count, 0).toLocaleString()}</span>
         <span className="text-xs text-slate-300">confirmed</span>
       </div>}
-      {onRetry && <button type="button" onClick={onRetry} className="flex min-h-10 items-center gap-2 rounded-lg border border-sky-700 px-3 text-sm text-sky-200 hover:bg-sky-900/60"><RotateCcw size={14}/>{paused && !stopped ? "Continue search" : "Try again"}</button>}
+      {onRetry && <button type="button" onClick={onRetry} className="flex min-h-10 items-center gap-2 rounded-lg border border-sky-700 px-3 text-sm text-sky-200 hover:bg-sky-900/60"><RotateCcw size={14}/>{expired ? "Search again" : paused && !stopped ? "Continue search" : "Try again"}</button>}
     </div>
     {(progress || !stopped) && <ol aria-label="Linked search stages" className="mt-4 grid gap-y-3 border-t border-sky-900/60 pt-4 sm:grid-flow-col sm:auto-cols-fr">
       {linkedStages.slice(0, progress?.stage === 4 ? 5 : 4).map(({name, icon: StageIcon}, i, stages) => {
         const stage = progress?.stage ?? 0;
         const count = progress?.counts[i] ?? 0;
-        const active = i === stage && !complete && !paused && !stopped;
+        const active = i === stage && !complete && !paused && !stopped && !expired;
         const done = complete || i < stage;
         return <li key={name} aria-current={active ? "step" : undefined} className="flex items-center gap-3 sm:block">
           <div className="flex items-center">
