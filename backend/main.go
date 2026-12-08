@@ -123,7 +123,10 @@ func main() {
 	uploadService := services.NewUploadService(cfg)
 	uploadHandler := handlers.NewUploadHandler(uploadService)
 
-	r := gin.Default()
+	r := gin.New()
+	// WebSocket authentication currently uses a query token. Gin's default
+	// request logger includes query strings, so skip access logging this route.
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/ws"}}), gin.Recovery())
 	if err := r.SetTrustedProxies([]string{"127.0.0.1", "::1"}); err != nil {
 		log.Fatalf("invalid trusted proxy configuration: %v", err)
 	}

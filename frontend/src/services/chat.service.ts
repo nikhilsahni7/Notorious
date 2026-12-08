@@ -31,7 +31,7 @@ export interface Conversation {
 
 export interface Broadcast {
   id: string;
-  sender_id: string;
+  sender_id?: string;
   sender_name: string;
   content: string;
   sent_at: string;

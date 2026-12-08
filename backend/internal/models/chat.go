@@ -88,6 +88,20 @@ type ChatBroadcastWithStatus struct {
 	ReadAt     *time.Time `json:"read_at,omitempty"`
 }
 
+// PublicBroadcast omits the sender's account identifier from recipients.
+type PublicBroadcast struct {
+	ID         uuid.UUID  `json:"id"`
+	SenderName string     `json:"sender_name"`
+	Content    string     `json:"content"`
+	SentAt     time.Time  `json:"sent_at"`
+	IsRead     bool       `json:"is_read"`
+	ReadAt     *time.Time `json:"read_at,omitempty"`
+}
+
+func (b ChatBroadcastWithStatus) Public() PublicBroadcast {
+	return PublicBroadcast{ID: b.ID, SenderName: b.SenderName, Content: b.Content, SentAt: b.SentAt, IsRead: b.IsRead, ReadAt: b.ReadAt}
+}
+
 // WSEnvelope is the wrapper for all WebSocket messages
 type WSEnvelope struct {
 	Type    string          `json:"type"`
@@ -150,7 +164,7 @@ type WSBroadcastMessage struct {
 
 // WSBroadcastNotification is sent to users when a broadcast arrives
 type WSBroadcastNotification struct {
-	Broadcast ChatBroadcastWithStatus `json:"broadcast"`
+	Broadcast PublicBroadcast `json:"broadcast"`
 }
 
 // WSBroadcastReadReceipt is sent by client to mark a broadcast as read

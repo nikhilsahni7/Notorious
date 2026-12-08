@@ -172,7 +172,18 @@ func (h *ChatHandler) GetBroadcasts(c *gin.Context) {
 		broadcasts = make([]models.ChatBroadcastWithStatus, 0)
 	}
 
-	c.JSON(http.StatusOK, broadcasts)
+	c.JSON(http.StatusOK, visibleBroadcasts(broadcasts, c.GetString("user_role")))
+}
+
+func visibleBroadcasts(broadcasts []models.ChatBroadcastWithStatus, role string) any {
+	if role == "admin" {
+		return broadcasts
+	}
+	public := make([]models.PublicBroadcast, 0, len(broadcasts))
+	for _, broadcast := range broadcasts {
+		public = append(public, broadcast.Public())
+	}
+	return public
 }
 
 // MarkBroadcastRead marks a broadcast as read for the authenticated user.

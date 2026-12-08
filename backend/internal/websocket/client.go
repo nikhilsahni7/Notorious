@@ -323,9 +323,8 @@ func (c *Client) handleBroadcast(payload json.RawMessage) {
 
 	// Send to all connected users (except sender)
 	notification := models.WSBroadcastNotification{
-		Broadcast: models.ChatBroadcastWithStatus{
+		Broadcast: models.PublicBroadcast{
 			ID:         broadcast.ID,
-			SenderID:   broadcast.SenderID,
 			SenderName: "Admin", // We know it's admin
 			Content:    broadcast.Content,
 			SentAt:     broadcast.SentAt,
