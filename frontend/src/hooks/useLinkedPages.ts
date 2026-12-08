@@ -24,12 +24,12 @@ export function useLinkedPages(token: string | null, size: number) {
     setView(next);
   }, []);
 
-  const clear = useCallback((discard = false) => {
+  const clear = useCallback((reason?: "reset" | "replaced") => {
     const session = active.current?.data;
-    if (discard && token && session && (session.state === "running" || session.state === "paused")) {
+    if (reason && token && session && (session.state === "running" || session.state === "paused")) {
       const previous = release.current;
       release.current = previous.then(() => searchService.discardLinked(
-        session.search_id, token, AbortSignal.timeout(3000)
+        session.search_id, token, reason, AbortSignal.timeout(3000)
       )).catch(() => {});
     }
     request.current?.abort();

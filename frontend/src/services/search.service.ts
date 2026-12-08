@@ -44,8 +44,8 @@ export interface SearchHistoryItem {
 }
 
 export const searchService = {
-  discardLinked(id: string, token: string, signal?: AbortSignal) {
-    return apiRequest<void>(API_CONFIG.ENDPOINTS.SEARCH.BASE + "/sessions/" + encodeURIComponent(id), {method: "DELETE", token, signal});
+  discardLinked(id: string, token: string, reason: "reset" | "replaced", signal?: AbortSignal) {
+    return apiRequest<void>(API_CONFIG.ENDPOINTS.SEARCH.BASE + "/sessions/" + encodeURIComponent(id) + "?reason=" + reason, {method: "DELETE", token, signal});
   },
 
   linkedPage(id: string, page: number, size: number, token: string, resume = false, signal?: AbortSignal) {
