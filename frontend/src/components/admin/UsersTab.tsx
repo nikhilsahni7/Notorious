@@ -14,6 +14,7 @@ import {
   MessageCircle,
   Plus,
   Power,
+  RotateCcw,
   Smartphone,
   Square,
   Trash2,
@@ -47,6 +48,7 @@ function ActionButton({
     <button
       type="button"
       title={title}
+      aria-label={title}
       onClick={onClick}
       className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/40 ${className}`}
     >
@@ -65,6 +67,8 @@ export function UsersTab({ token }: UsersTabProps) {
   const [regionFilter, setRegionFilter] = useState<
     "all" | "pan-india" | "delhi-ncr"
   >("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [resettingUserId, setResettingUserId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [counts, setCounts] = useState({
@@ -108,7 +112,7 @@ export function UsersTab({ token }: UsersTabProps) {
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, regionFilter]);
+  }, [searchQuery, regionFilter, statusFilter]);
 
   useEffect(() => {
     const isFirstLoad = !hasLoadedInitially;
@@ -118,19 +122,20 @@ export function UsersTab({ token }: UsersTabProps) {
 
     const delayDebounceFn = setTimeout(
       () => {
-        loadUsers(currentPage, searchQuery, regionFilter, isFirstLoad);
+        loadUsers(currentPage, searchQuery, regionFilter, statusFilter, isFirstLoad);
       },
       isFirstLoad ? 0 : 300
     );
 
     return () => clearTimeout(delayDebounceFn);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPage, searchQuery, regionFilter]);
+  }, [currentPage, searchQuery, regionFilter, statusFilter]);
 
   const loadUsers = async (
     page: number,
     query: string,
     region: "all" | "pan-india" | "delhi-ncr",
+    status: "all" | "active" | "inactive",
     isInitialLoad: boolean
   ) => {
     if (isInitialLoad) {
@@ -145,7 +150,8 @@ export function UsersTab({ token }: UsersTabProps) {
         limit,
         offset,
         query,
-        region
+        region,
+        status
       );
       setUsers(data.users || []);
       setTotalCount(data.total || 0);
@@ -165,7 +171,21 @@ export function UsersTab({ token }: UsersTabProps) {
   };
 
   const reloadCurrentPage = () => {
-    loadUsers(currentPage, searchQuery, regionFilter, false);
+    loadUsers(currentPage, searchQuery, regionFilter, statusFilter, false);
+  };
+
+  const handleResetDailyUsage = async (user: User) => {
+    if (resettingUserId || !confirm(`Reset today's searches used for ${user.name} to zero? Their daily limit will stay the same.`)) return;
+    setResettingUserId(user.id);
+    try {
+      await adminService.resetDailyUsage(user.id, token);
+      reloadCurrentPage();
+    } catch (error) {
+      console.error("Failed to reset daily usage:", error);
+      alert("Could not reset daily usage. Please try again.");
+    } finally {
+      setResettingUserId(null);
+    }
   };
 
   const handlePageChange = (page: number) => {
@@ -382,6 +402,14 @@ export function UsersTab({ token }: UsersTabProps) {
               >
                 ({filter.count})
               </span>
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2" aria-label="Filter users by account status">
+          <span className="mr-1 text-sm text-gray-400">Status:</span>
+          {(["all", "active", "inactive"] as const).map((status) => (
+            <button key={status} type="button" aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)} className={`rounded-lg px-3 py-1.5 text-sm capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/40 ${statusFilter === status ? "bg-pink-500 text-white" : "bg-[#2D1B4E]/80 text-gray-300 hover:bg-[#3D2B5E]"}`}>
+              {status === "all" ? "All statuses" : status}
             </button>
           ))}
         </div>
@@ -620,6 +648,13 @@ export function UsersTab({ token }: UsersTabProps) {
                         className="text-blue-400/90 hover:bg-blue-500/10 hover:text-blue-300"
                       >
                         <Edit className="h-3.5 w-3.5" />
+                      </ActionButton>
+                      <ActionButton
+                        title={resettingUserId === user.id ? "Resetting daily usage" : "Reset today's search usage"}
+                        onClick={(e) => { e.stopPropagation(); void handleResetDailyUsage(user); }}
+                        className="text-orange-400/90 hover:bg-orange-500/10 hover:text-orange-300"
+                      >
+                        <RotateCcw className={`h-3.5 w-3.5 ${resettingUserId === user.id ? "animate-spin" : ""}`} />
                       </ActionButton>
                       <ActionButton
                         title="Change password"

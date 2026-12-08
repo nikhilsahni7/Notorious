@@ -197,6 +197,7 @@ func main() {
 			adminRoutes.GET("/users/:id", adminHandler.GetUser)
 			adminRoutes.GET("/users/:id/details", adminHandler.GetUserDetails) // NEW: Get user with metadata
 			adminRoutes.PUT("/users/:id", adminHandler.UpdateUser)
+			adminRoutes.POST("/users/:id/reset-daily-usage", adminHandler.ResetDailyUsage)
 			adminRoutes.DELETE("/users/:id", adminHandler.DeleteUser)
 			adminRoutes.POST("/users/:id/change-password", adminHandler.ChangeUserPassword)
 			adminRoutes.GET("/users/:id/eod-report", adminHandler.GenerateUserEOD) // NEW: Generate EOD for user

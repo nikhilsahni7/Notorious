@@ -118,13 +118,13 @@ func benchRepos(b *testing.B) (*repository.UserRepository, *repository.SearchHis
 func BenchmarkRepo_UserList(b *testing.B) {
 	userRepo, _, _, _ := benchRepos(b)
 	ctx := context.Background()
-	if _, _, err := userRepo.List(ctx, "", "", "", 50, 0); err != nil {
+	if _, _, err := userRepo.List(ctx, "", "", "", "", 50, 0); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, _, err := userRepo.List(ctx, "", "", "", 50, 0); err != nil {
+		if _, _, err := userRepo.List(ctx, "", "", "", "", 50, 0); err != nil {
 			b.Fatal(err)
 		}
 	}

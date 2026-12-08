@@ -157,7 +157,7 @@ func (r *UserRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-func (r *UserRepository) buildListFilters(role, region, search string) (string, []interface{}) {
+func (r *UserRepository) buildListFilters(role, region, search, status string) (string, []interface{}) {
 	conditions := make([]string, 0)
 	args := make([]interface{}, 0)
 	argIdx := 1
@@ -183,6 +183,10 @@ func (r *UserRepository) buildListFilters(role, region, search string) (string, 
 		args = append(args, pattern)
 		argIdx++
 	}
+	if status == "active" || status == "inactive" {
+		conditions = append(conditions, fmt.Sprintf("is_active = $%d", argIdx))
+		args = append(args, status == "active")
+	}
 
 	where := ""
 	if len(conditions) > 0 {
@@ -192,9 +196,9 @@ func (r *UserRepository) buildListFilters(role, region, search string) (string, 
 	return where, args
 }
 
-func (r *UserRepository) List(ctx context.Context, role, region, search string, limit, offset int) ([]*models.User, int, error) {
+func (r *UserRepository) List(ctx context.Context, role, region, search, status string, limit, offset int) ([]*models.User, int, error) {
 	users := make([]*models.User, 0)
-	where, args := r.buildListFilters(role, region, search)
+	where, args := r.buildListFilters(role, region, search, status)
 
 	countQuery := "SELECT COUNT(*) FROM users " + where
 	var total int
@@ -250,8 +254,8 @@ func (r *UserRepository) List(ctx context.Context, role, region, search string, 
 }
 
 // CountByRegion returns user counts grouped by region, optionally filtered by search/role.
-func (r *UserRepository) CountByRegion(ctx context.Context, role, search string) (map[string]int, error) {
-	where, args := r.buildListFilters(role, "", search)
+func (r *UserRepository) CountByRegion(ctx context.Context, role, search, status string) (map[string]int, error) {
+	where, args := r.buildListFilters(role, "", search, status)
 
 	query := `
 		SELECT COALESCE(region, 'pan-india') as region, COUNT(*)
@@ -294,6 +298,17 @@ var ErrSearchLimitExceeded = errors.New("daily search limit exceeded")
 // every daily-limit decision must resolve "today" against Asia/Kolkata
 // explicitly instead of the session date.
 const todayISTExpr = `(now() AT TIME ZONE 'Asia/Kolkata')::date`
+
+func (r *UserRepository) ResetDailyUsage(ctx context.Context, userID uuid.UUID) error {
+	result, err := r.db.Pool.Exec(ctx, `UPDATE users SET searches_used_today = 0, last_reset_date = `+todayISTExpr+`, updated_at = now() WHERE id = $1`, userID)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}
 
 // ConsumeSearchCredit atomically rolls the daily counter over to the current
 // IST day when the stored reset date is stale, verifies the daily limit, and

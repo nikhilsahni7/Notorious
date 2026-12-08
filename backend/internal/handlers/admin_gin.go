@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -126,6 +127,11 @@ func (h *AdminGinHandler) ListUsers(c *gin.Context) {
 	role := c.Query("role")
 	region := c.Query("region")
 	search := c.Query("search")
+	status := c.Query("status")
+	if status != "" && status != "all" && status != "active" && status != "inactive" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status"})
+		return
+	}
 
 	if limit <= 0 {
 		limit = 50
@@ -137,13 +143,13 @@ func (h *AdminGinHandler) ListUsers(c *gin.Context) {
 		offset = 0
 	}
 
-	users, total, err := h.userRepo.List(c.Request.Context(), role, region, search, limit, offset)
+	users, total, err := h.userRepo.List(c.Request.Context(), role, region, search, status, limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch users"})
 		return
 	}
 
-	counts, err := h.userRepo.CountByRegion(c.Request.Context(), role, search)
+	counts, err := h.userRepo.CountByRegion(c.Request.Context(), role, search, status)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch user counts"})
 		return
@@ -181,6 +187,22 @@ func (h *AdminGinHandler) ListUsers(c *gin.Context) {
 		"total":  total,
 		"counts": counts,
 	})
+}
+
+func (h *AdminGinHandler) ResetDailyUsage(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user ID"})
+		return
+	}
+	if err = h.userRepo.ResetDailyUsage(c.Request.Context(), id); errors.Is(err, repository.ErrUserNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	} else if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reset daily usage"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Daily usage reset"})
 }
 
 func (h *AdminGinHandler) GetUser(c *gin.Context) {

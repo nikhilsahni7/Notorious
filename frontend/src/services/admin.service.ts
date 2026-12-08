@@ -262,7 +262,8 @@ export const adminService = {
     limit = 50,
     offset = 0,
     search = "",
-    region = "all"
+    region = "all",
+    status = "all"
   ): Promise<{
     users: User[];
     total: number;
@@ -278,8 +279,16 @@ export const adminService = {
     if (region && region !== "all") {
       params.set("region", region);
     }
+    if (status !== "all") params.set("status", status);
     return apiRequest(`${API_CONFIG.ENDPOINTS.ADMIN.USERS}?${params.toString()}`, {
       method: "GET",
+      token,
+    });
+  },
+
+  resetDailyUsage: async (userId: string, token: string): Promise<{ message: string }> => {
+    return apiRequest(`${API_CONFIG.ENDPOINTS.ADMIN.USERS}/${userId}/reset-daily-usage`, {
+      method: "POST",
       token,
     });
   },
