@@ -129,6 +129,7 @@ func mobileFixtureService(t *testing.T, docs []mobileTestDoc) *OpenSearchService
 }
 
 func TestComprehensiveMobileSearchFollowsMasterAndAlternateLinks(t *testing.T) {
+	t.Setenv("MOBILE_LINK_EXPANSION", "all")
 	// Seed matches alt in row b. The shared master ID is the only route
 	// to c, its alternate is the only route to d, and d's ID leads to f.
 	const seed, other, viaMaster, extra = "9000000001", "8000000002", "7000000003", "6000000004"
@@ -190,6 +191,29 @@ func TestComprehensiveMobileSearchFollowsMasterAndAlternateLinks(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+	}
+}
+
+func TestMobileExpansionModes(t *testing.T) {
+	const seed = "9000000001"
+	docs := []mobileTestDoc{
+		{"i", "direct", map[string]string{"mobile": "8000000002", "alt": seed, "id": "111111111111", "oid": "direct", "region": "delhi-ncr"}},
+		{"i", "master", map[string]string{"alt": "7000000003", "id": "111111111111", "oid": "master", "region": "delhi-ncr"}},
+		{"i", "alt", map[string]string{"mobile": "7000000003", "id": "222222222222", "oid": "alt", "region": "delhi-ncr"}},
+		{"i", "alt-master", map[string]string{"id": "222222222222", "oid": "alt-master", "region": "delhi-ncr"}},
+		{"i", "mobile-only", map[string]string{"alt": "8000000002", "oid": "mobile-only", "region": "delhi-ncr"}},
+	}
+	for _, tc := range []struct {
+		mode  string
+		count int
+	}{{"", 4}, {"all", 5}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Setenv("MOBILE_LINK_EXPANSION", tc.mode)
+			result, err := mobileFixtureService(t, docs).ComprehensiveMobileSearch(context.Background(), seed, 0, 50, "delhi-ncr")
+			if err != nil || result.Hits.Total.Value != tc.count {
+				t.Fatalf("mode %q: result=%+v err=%v", tc.mode, result, err)
+			}
+		})
 	}
 }
 

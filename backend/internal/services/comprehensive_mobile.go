@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -322,8 +323,14 @@ func discoverMobile(number string, quick bool, scan func(int, []mobileClause, []
 		seed = number
 	}
 	firstIDs, linkedIDs, phones := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	// Set MOBILE_LINK_EXPANSION=all to restore expansion through both phone fields.
+	expandAllPhones := strings.EqualFold(strings.TrimSpace(os.Getenv("MOBILE_LINK_EXPANSION")), "all")
 	collectPhones := func(doc Document) {
-		for _, value := range []string{doc.Mobile, doc.Alt} {
+		values := []string{doc.Alt}
+		if expandAllPhones {
+			values = append(values, doc.Mobile)
+		}
+		for _, value := range values {
 			if key := phoneLinkKey(value); key != "" && key != seed {
 				phones[key] = true
 			}
