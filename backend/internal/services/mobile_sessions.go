@@ -43,6 +43,7 @@ type MobileSession struct {
 	mu                      sync.Mutex
 	id, owner, region       string
 	state                   string
+	endReason               string
 	stage                   int
 	counts                  [5]int
 	engineMS                int
@@ -82,11 +83,11 @@ func (m *MobileSessions) Begin(owner, region, number string) (*MobileSession, er
 		j.mu.Unlock()
 	}
 	if owned >= 4 && oldest != nil {
-		m.remove(oldest)
+		m.remove(oldest, "account_session_evicted")
 		owned--
 	}
 	if len(m.jobs) >= 256 && finished != nil {
-		m.remove(finished)
+		m.remove(finished, "global_session_evicted")
 	}
 	if owned >= 4 {
 		return nil, errors.New("linked search sessions busy: account limit")
@@ -119,7 +120,7 @@ func (m *MobileSessions) Begin(owner, region, number string) (*MobileSession, er
 				left := mobileSessionTTL - time.Since(j.touched)
 				j.mu.Unlock()
 				if left <= 0 {
-					m.remove(j)
+					m.remove(j, "session_expired")
 					m.mu.Unlock()
 					return
 				}
@@ -132,20 +133,26 @@ func (m *MobileSessions) Begin(owner, region, number string) (*MobileSession, er
 	return j, nil
 }
 
-func (m *MobileSessions) remove(j *MobileSession) {
+func (m *MobileSessions) remove(j *MobileSession, reason string) {
 	delete(m.jobs, j.id)
-	j.cancel()
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.state = "expired"
+	j.endReason = reason
+	j.cancel()
+	log.Printf("Linked search %s ended reason=%s confirmed=%d stage=%d", j.id, reason, len(j.offsets)-1, j.stage)
 	_ = j.spool.Close()
 }
 
 func (m *MobileSessions) Discard(j *MobileSession) {
+	m.DiscardWithReason(j, "request_ended")
+}
+
+func (m *MobileSessions) DiscardWithReason(j *MobileSession, reason string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.jobs[j.id] == j {
-		m.remove(j)
+		m.remove(j, reason)
 	}
 }
 
@@ -279,7 +286,7 @@ func (j *MobileSession) run(ctx context.Context, service *OpenSearchService, num
 				j.mu.Lock()
 				added := len(j.offsets) - 1 - before
 				j.mu.Unlock()
-				log.Printf("Linked search batch stage=%d attempt=%d clauses=%d added=%d engine_ms=%d wall_ms=%d result=%s", level, attempt+1, len(clauses), added, took, elapsed.Milliseconds(), reason)
+				log.Printf("Linked search %s batch stage=%d attempt=%d clauses=%d added=%d engine_ms=%d wall_ms=%d result=%s", j.id, level, attempt+1, len(clauses), added, took, elapsed.Milliseconds(), reason)
 			}
 			if err == nil || ctx.Err() != nil || storageError != nil || rank < 0 {
 				return err
@@ -330,7 +337,7 @@ func (j *MobileSession) FinalTotal() int {
 }
 
 // MetricsFinal waits for traversal to finish or the session to be discarded.
-func (j *MobileSession) MetricsFinal() (string, int, int64, int) {
+func (j *MobileSession) MetricsFinal() (string, int, int64, int, string) {
 	<-j.done
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -342,5 +349,5 @@ func (j *MobileSession) MetricsFinal() (string, int, int64, int) {
 	if end.IsZero() || state == "canceled" {
 		end = time.Now()
 	}
-	return state, len(j.offsets) - 1, end.Sub(j.started).Milliseconds(), j.engineMS
+	return state, len(j.offsets) - 1, end.Sub(j.started).Milliseconds(), j.engineMS, j.endReason
 }

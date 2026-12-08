@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,5 +106,26 @@ func TestMobileSessionConfirmedEmptyAndInterruptedEmpty(t *testing.T) {
 		if m.Lookup(j.id, "a", "test") != nil {
 			t.Fatal("discarded session still available")
 		}
+	}
+}
+
+func TestMobileSessionRecordsDiscardReason(t *testing.T) {
+	entered := make(chan struct{})
+	var once sync.Once
+	svc := mobileTestService(t, func(r *http.Request) (*http.Response, error) {
+		once.Do(func() { close(entered) })
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	manager := NewMobileSessions(svc)
+	job, err := manager.Begin("owner", "test", "9000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitMobile(t, entered)
+	manager.DiscardWithReason(job, "replaced")
+	state, _, _, _, reason := job.MetricsFinal()
+	if state != "canceled" || reason != "replaced" {
+		t.Fatalf("state=%q reason=%q", state, reason)
 	}
 }

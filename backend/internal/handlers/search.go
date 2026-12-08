@@ -169,14 +169,17 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		h.metrics.Record(event)
 		if session != nil && first != nil && event.Status == 200 {
 			go func() {
-				state, total, elapsed, engine := session.MetricsFinal()
+				state, total, elapsed, engine, reason := session.MetricsFinal()
 				event.Count = &total
 				event.CompletionMS = &elapsed
 				event.EngineMS = &engine
 				event.Outcome = state
 				event.Partial = state != "complete"
 				if event.Partial {
-					event.Failure = "incomplete"
+					event.Failure = reason
+					if event.Failure == "" {
+						event.Failure = "incomplete"
+					}
 				}
 				h.metrics.Record(event)
 			}()
@@ -476,7 +479,11 @@ func (h *SearchHandler) MobilePage(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
-		h.mobileSessions.Discard(job)
+		reason := c.Query("reason")
+		if reason != "reset" && reason != "replaced" {
+			reason = "user_discarded"
+		}
+		h.mobileSessions.DiscardWithReason(job, reason)
 		c.Status(http.StatusNoContent)
 		return
 	}
