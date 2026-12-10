@@ -1,0 +1,3 @@
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS linked_search_enabled BOOLEAN NOT NULL DEFAULT false;
+

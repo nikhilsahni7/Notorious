@@ -22,10 +22,11 @@ type User struct {
 	Role              Role      `json:"role" db:"role"`
 	Region            string    `json:"region" db:"region"` // "pan-india" or "delhi-ncr"
 	DeviceLimit       int       `json:"device_limit" db:"device_limit"`
-	DailySearchLimit  int       `json:"daily_search_limit" db:"daily_search_limit"`
-	SearchesUsedToday int       `json:"searches_used_today" db:"searches_used_today"`
-	IsActive          bool      `json:"is_active" db:"is_active"`
-	CreatedAt         time.Time `json:"created_at" db:"created_at"`
+	DailySearchLimit    int       `json:"daily_search_limit" db:"daily_search_limit"`
+	SearchesUsedToday   int       `json:"searches_used_today" db:"searches_used_today"`
+	IsActive            bool      `json:"is_active" db:"is_active"`
+	LinkedSearchEnabled bool      `json:"linked_search_enabled" db:"linked_search_enabled"`
+	CreatedAt           time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at" db:"updated_at"`
 	LastResetDate     time.Time `json:"last_reset_date" db:"last_reset_date"`
 	LastSearchQuery   string    `json:"last_search_query" db:"last_search_query"`

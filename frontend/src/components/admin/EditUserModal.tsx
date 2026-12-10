@@ -26,6 +26,7 @@ export function EditUserModal({
     daily_search_limit: user.daily_search_limit.toString(),
     device_limit: (user.device_limit || 1).toString(),
     is_active: user.is_active,
+    linked_search_enabled: Boolean(user.linked_search_enabled),
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -176,6 +177,31 @@ export function EditUserModal({
             />
             <label htmlFor="is_active" className="text-sm text-gray-300">
               Active Account
+            </label>
+          </div>
+
+          <div className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              id="linked_search_enabled"
+              checked={formData.linked_search_enabled}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  linked_search_enabled: e.target.checked,
+                })
+              }
+              className="mt-1 rounded"
+            />
+            <label
+              htmlFor="linked_search_enabled"
+              className="text-sm text-gray-300"
+            >
+              4-Level Linked Search Access
+              <span className="block text-xs text-gray-500">
+                Enables full 4-level mobile + alternate linked search for this
+                user.
+              </span>
             </label>
           </div>
 

@@ -232,12 +232,13 @@ func (h *AdminGinHandler) UpdateUser(c *gin.Context) {
 	}
 
 	var req struct {
-		Name             string `json:"name" binding:"required"`
-		Phone            string `json:"phone"`
-		Region           string `json:"region"` // "pan-india" or "delhi-ncr"
-		DailySearchLimit int    `json:"daily_search_limit" binding:"required,min=1"`
-		DeviceLimit      int    `json:"device_limit"`
-		IsActive         bool   `json:"is_active"`
+		Name                string `json:"name" binding:"required"`
+		Phone               string `json:"phone"`
+		Region              string `json:"region"` // "pan-india" or "delhi-ncr"
+		DailySearchLimit    int    `json:"daily_search_limit" binding:"required,min=1"`
+		DeviceLimit         int    `json:"device_limit"`
+		IsActive            bool   `json:"is_active"`
+		LinkedSearchEnabled *bool  `json:"linked_search_enabled"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -276,6 +277,9 @@ func (h *AdminGinHandler) UpdateUser(c *gin.Context) {
 		user.DeviceLimit = req.DeviceLimit
 	}
 	user.IsActive = req.IsActive
+	if req.LinkedSearchEnabled != nil {
+		user.LinkedSearchEnabled = *req.LinkedSearchEnabled
+	}
 
 	if err := h.userRepo.Update(c.Request.Context(), user); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update user"})

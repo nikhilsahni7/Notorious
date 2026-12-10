@@ -11,6 +11,7 @@ import {
   Edit,
   History,
   Key,
+  Link2,
   MessageCircle,
   Plus,
   Power,
@@ -322,6 +323,29 @@ export function UsersTab({ token }: UsersTabProps) {
     }
   };
 
+  const handleToggleLinkedSearch = async (user: User) => {
+    const next = !user.linked_search_enabled;
+    try {
+      await adminService.updateUser(
+        user.id,
+        {
+          name: user.name,
+          phone: user.phone || "",
+          region: user.region || "pan-india",
+          daily_search_limit: user.daily_search_limit,
+          device_limit: user.device_limit || 1,
+          is_active: user.is_active,
+          linked_search_enabled: next,
+        },
+        token
+      );
+      reloadCurrentPage();
+    } catch (error) {
+      console.error("Failed to toggle linked search:", error);
+      alert("Failed to toggle linked search access");
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -581,23 +605,42 @@ export function UsersTab({ token }: UsersTabProps) {
                     {user.total_searches || 0}
                   </td>
                   <td className="px-3 py-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStatus(user)}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors duration-150 ${
-                        user.is_active
-                          ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                          : "bg-red-500/15 text-red-300 hover:bg-red-500/25"
-                      }`}
-                      title={
-                        user.is_active
-                          ? "Click to deactivate"
-                          : "Click to activate"
-                      }
-                    >
-                      <Power className="h-3 w-3" />
-                      {user.is_active ? "Active" : "Inactive"}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStatus(user)}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors duration-150 ${
+                          user.is_active
+                            ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                            : "bg-red-500/15 text-red-300 hover:bg-red-500/25"
+                        }`}
+                        title={
+                          user.is_active
+                            ? "Click to deactivate"
+                            : "Click to activate"
+                        }
+                      >
+                        <Power className="h-3 w-3" />
+                        {user.is_active ? "Active" : "Inactive"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleLinkedSearch(user)}
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors duration-150 ${
+                          user.linked_search_enabled
+                            ? "bg-fuchsia-500/20 text-fuchsia-300 hover:bg-fuchsia-500/30"
+                            : "bg-gray-700/40 text-gray-400 hover:bg-gray-700/70 hover:text-gray-200"
+                        }`}
+                        title={
+                          user.linked_search_enabled
+                            ? "4-Level Linked Search ON — click to disable"
+                            : "Standard mobile search — click to enable 4-Level Linked Search"
+                        }
+                      >
+                        <Link2 className="h-3 w-3" />
+                        {user.linked_search_enabled ? "4L Linked" : "Standard"}
+                      </button>
+                    </div>
                   </td>
                   <td className="px-3 py-2.5 pr-4">
                     <div className="flex items-center gap-0.5">

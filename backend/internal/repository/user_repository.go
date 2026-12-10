@@ -53,7 +53,8 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*models.
 	var user models.User
 	query := `
 		SELECT id, email, password_hash, name, COALESCE(phone, '') as phone, role, daily_search_limit,
-		       searches_used_today, is_active, created_at, updated_at, last_reset_date,
+		       searches_used_today, is_active, COALESCE(linked_search_enabled, false) as linked_search_enabled,
+		       created_at, updated_at, last_reset_date,
 		       COALESCE(last_search_query, '') as last_search_query,
 		       COALESCE(region, 'pan-india') as region, device_limit
 		FROM users
@@ -70,6 +71,7 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*models.
 		&user.DailySearchLimit,
 		&user.SearchesUsedToday,
 		&user.IsActive,
+		&user.LinkedSearchEnabled,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&user.LastResetDate,
@@ -89,7 +91,8 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Use
 	var user models.User
 	query := `
 		SELECT id, email, password_hash, name, COALESCE(phone, '') as phone, role, daily_search_limit,
-		       searches_used_today, is_active, created_at, updated_at, last_reset_date,
+		       searches_used_today, is_active, COALESCE(linked_search_enabled, false) as linked_search_enabled,
+		       created_at, updated_at, last_reset_date,
 		       COALESCE(last_search_query, '') as last_search_query,
 		       COALESCE(region, 'pan-india') as region, device_limit,
 		       notification_prefs
@@ -107,6 +110,7 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Use
 		&user.DailySearchLimit,
 		&user.SearchesUsedToday,
 		&user.IsActive,
+		&user.LinkedSearchEnabled,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&user.LastResetDate,
@@ -126,8 +130,9 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Use
 func (r *UserRepository) Update(ctx context.Context, user *models.User) error {
 	query := `
 		UPDATE users
-		SET name = $1, phone = $2, region = $3, daily_search_limit = $4, is_active = $5, updated_at = $6, device_limit = $7
-		WHERE id = $8
+		SET name = $1, phone = $2, region = $3, daily_search_limit = $4, is_active = $5,
+		    linked_search_enabled = $6, updated_at = $7, device_limit = $8
+		WHERE id = $9
 	`
 
 	user.UpdatedAt = time.Now()
@@ -137,6 +142,7 @@ func (r *UserRepository) Update(ctx context.Context, user *models.User) error {
 		user.Region,
 		user.DailySearchLimit,
 		user.IsActive,
+		user.LinkedSearchEnabled,
 		user.UpdatedAt,
 		user.DeviceLimit,
 		user.ID,
@@ -209,7 +215,8 @@ func (r *UserRepository) List(ctx context.Context, role, region, search, status 
 	argIdx := len(args) + 1
 	query := fmt.Sprintf(`
 		SELECT id, email, password_hash, name, COALESCE(phone, '') as phone, role, daily_search_limit,
-		       searches_used_today, is_active, created_at, updated_at, last_reset_date,
+		       searches_used_today, is_active, COALESCE(linked_search_enabled, false) as linked_search_enabled,
+		       created_at, updated_at, last_reset_date,
 		       COALESCE(last_search_query, '') as last_search_query,
 		       COALESCE(region, 'pan-india') as region,
 		       device_limit
@@ -238,6 +245,7 @@ func (r *UserRepository) List(ctx context.Context, role, region, search, status 
 			&user.DailySearchLimit,
 			&user.SearchesUsedToday,
 			&user.IsActive,
+			&user.LinkedSearchEnabled,
 			&user.CreatedAt,
 			&user.UpdatedAt,
 			&user.LastResetDate,

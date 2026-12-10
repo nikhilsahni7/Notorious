@@ -284,29 +284,10 @@ func (h *SearchHandler) Search(c *gin.Context) {
 	// Supports both raw numbers (9876543210) and field syntax (mobile:9876543210)
 	mobileNumber, isMobileSearch := extractMobileNumber(req.Query)
 
-	// Linked/progressive mobile search is currently disabled; using legacy 4db979ac mobile logic.
-	// Keep the linked-search code below commented out so it can be re-enabled in the future.
-	if isMobileSearch {
-		log.Printf("Using legacy mobile search (4db979ac logic) for number: %s (original query: %s)", mobileNumber, req.Query)
-		response, searchErr = h.openSearchService.LegacyComprehensiveMobileSearch(c.Request.Context(), mobileNumber, req.Size, user.Region)
-		if searchErr != nil {
-			log.Printf("Legacy mobile search failed: %v", searchErr)
-			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "SEARCH_UNAVAILABLE", "error": "Search is temporarily unavailable."})
-			return
-		}
-	} else {
-		// Use regular search for non-mobile queries
-		log.Printf("Using regular search for query: %s", req.Query)
-		response, searchErr = h.openSearchService.Search(c.Request.Context(), req)
-		if searchErr != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": searchErr.Error()})
-			return
-		}
-	}
-
-	/* DISABLED FOR NOW — linked/progressive mobile search preserved for future use:
+	// Per-user 4-level linked search: enabled only when admin grants LinkedSearchEnabled.
+	// All other users get the fast legacy 4db979ac mobile search.
 	publishSession := false
-	if isMobileSearch && req.Progressive && req.From == 0 {
+	if isMobileSearch && user.LinkedSearchEnabled && req.Progressive && req.From == 0 {
 		session, searchErr = h.mobileSessions.Begin(uid.String(), user.Region, mobileNumber)
 		if searchErr != nil {
 			reason := "linked_search_start_failed"
@@ -345,12 +326,21 @@ func (h *SearchHandler) Search(c *gin.Context) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "SEARCH_UNAVAILABLE"})
 			return
 		}
-	} else if isMobileSearch {
-		// Use comprehensive mobile search for better results
-		log.Printf("Using comprehensive mobile search for number: %s (original query: %s)", mobileNumber, req.Query)
+	} else if isMobileSearch && user.LinkedSearchEnabled {
+		// Non-progressive 4-level linked mobile search for linked-enabled users
+		log.Printf("Using comprehensive 4-level mobile search for number: %s (original query: %s)", mobileNumber, req.Query)
 		response, searchErr = h.openSearchService.ComprehensiveMobileSearch(c.Request.Context(), mobileNumber, req.From, req.Size, user.Region)
 		if searchErr != nil {
 			log.Printf("Mobile search failed: %v", searchErr)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "SEARCH_UNAVAILABLE", "error": "Search is temporarily unavailable."})
+			return
+		}
+	} else if isMobileSearch {
+		// Default: legacy 4db979ac mobile search for all other users
+		log.Printf("Using legacy mobile search (4db979ac logic) for number: %s (original query: %s)", mobileNumber, req.Query)
+		response, searchErr = h.openSearchService.LegacyComprehensiveMobileSearch(c.Request.Context(), mobileNumber, req.Size, user.Region)
+		if searchErr != nil {
+			log.Printf("Legacy mobile search failed: %v", searchErr)
 			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "SEARCH_UNAVAILABLE", "error": "Search is temporarily unavailable."})
 			return
 		}
@@ -363,7 +353,6 @@ func (h *SearchHandler) Search(c *gin.Context) {
 			return
 		}
 	}
-	*/
 
 	totalResults := response.Hits.Total.Value
 
@@ -486,7 +475,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		"is_duplicate":        isDuplicate && totalResults > 0,
 	}
 	if first != nil {
-		// publishSession = true // re-enable alongside progressive mobile search above
+		publishSession = true
 		payload["search_id"], payload["stage"], payload["state"], payload["counts"] = first.SearchID, first.Stage, first.State, first.Counts
 		for i, row := range first.Results {
 			results[i]["relation_level"] = row.Level

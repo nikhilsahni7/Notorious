@@ -13,6 +13,7 @@ export interface User {
   searches_used_today: number;
   total_searches: number; // Total searches done overall
   is_active: boolean;
+  linked_search_enabled?: boolean;
   created_at: string;
   updated_at: string;
 }
