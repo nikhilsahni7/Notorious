@@ -20,8 +20,10 @@ type Config struct {
 	AWSSecretAccessKey        string
 	OpenSearchBulkMaxAttempts int
 	OpenSearchBulkRetryBase   time.Duration
+	OpenSearchReplicas        int
 	IngestBatchSize           int
 	IngestWorkerMultiplier    int
+	IngestWorkers             int
 }
 
 func Load() *Config {
@@ -46,8 +48,10 @@ func Load() *Config {
 		AWSSecretAccessKey:        getEnv("AWS_SECRET_ACCESS_KEY", ""),
 		OpenSearchBulkMaxAttempts: getEnvInt("OPENSEARCH_BULK_MAX_ATTEMPTS", 5),
 		OpenSearchBulkRetryBase:   getEnvDuration("OPENSEARCH_BULK_RETRY_BASE", 2*time.Second),
+		OpenSearchReplicas:        clampInt(getEnvInt("OPENSEARCH_REPLICAS", 2), 0, 10),
 		IngestBatchSize:           clampInt(getEnvInt("INGEST_BATCH_SIZE", 7500), 1000, 50000),
 		IngestWorkerMultiplier:    clampInt(getEnvInt("INGEST_WORKER_MULTIPLIER", 2), 1, 16),
+		IngestWorkers:             clampInt(getEnvInt("INGEST_WORKERS", 0), 0, 128),
 	}
 }
 

@@ -147,13 +147,13 @@ func (s *OpenSearchService) ApplyIndexTemplate() error {
 }
 
 func (s *OpenSearchService) CreateIndex() error {
-	indexSettings := `{
+	indexSettings := fmt.Sprintf(`{
 		"settings": {
 			"number_of_shards": 6,
-			"number_of_replicas": 2,
+			"number_of_replicas": %d,
 			"refresh_interval": "-1"
 		}
-	}`
+	}`, s.cfg.OpenSearchReplicas)
 
 	resp, err := s.api.Indices.Create(
 		context.Background(),
@@ -182,6 +182,7 @@ func (s *OpenSearchService) BulkIndex(documents []Document) error {
 	}
 
 	var buf bytes.Buffer
+	buf.Grow(len(documents) * 320)
 	for _, doc := range documents {
 		// Create index action
 		docID := doc.InternalID
@@ -227,7 +228,6 @@ func (s *OpenSearchService) BulkIndex(documents []Document) error {
 					return nil
 				}
 			} else {
-				log.Printf("Bulk indexed %d documents on attempt %d", len(documents), attempt)
 				return nil
 			}
 		}
@@ -272,6 +272,57 @@ func (s *OpenSearchService) inspectBulkErrors(resp *opensearchapi.BulkResp) erro
 	}
 
 	return fmt.Errorf("bulk had %d failed items, sample: %s", failedCount, strings.Join(failureMessages, "; "))
+}
+
+type rawMongoID struct {
+	OID string `json:"$oid"`
+}
+
+type rawJSONDoc struct {
+	Mobile  string      `json:"mobile"`
+	Name    string      `json:"name"`
+	Fname   string      `json:"fname"`
+	Address string      `json:"address"`
+	Alt     string      `json:"alt"`
+	ID      string      `json:"id"`
+	OID     string      `json:"oid"`
+	Email   string      `json:"email"`
+	RawID   *rawMongoID `json:"_id"`
+	Region  string      `json:"region"`
+}
+
+// TransformRawJSON unmarshals a raw JSON object directly into a typed struct
+// and applies the exact same normalization rules as TransformDocument.
+func (s *OpenSearchService) TransformRawJSON(raw []byte) (Document, error) {
+	var r rawJSONDoc
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return Document{}, err
+	}
+	year := s.nextRegistrationYear()
+	addr := strings.TrimSpace(r.Address)
+	doc := Document{
+		Mobile:             strings.TrimSpace(r.Mobile),
+		Name:               strings.TrimSpace(r.Name),
+		Fname:              strings.TrimSpace(r.Fname),
+		Address:            addr,
+		AltAddress:         addr,
+		Alt:                strings.TrimSpace(r.Alt),
+		ID:                 strings.TrimSpace(r.ID),
+		OID:                strings.TrimSpace(r.OID),
+		Email:              strings.TrimSpace(r.Email),
+		YearOfRegistration: year,
+		Region:             "pan-india",
+	}
+	if r.RawID != nil && r.RawID.OID != "" {
+		doc.InternalID = r.RawID.OID
+		if doc.OID == "" {
+			doc.OID = r.RawID.OID
+		}
+	}
+	if r.Region != "" {
+		doc.Region = r.Region
+	}
+	return doc, nil
 }
 
 func (s *OpenSearchService) TransformDocument(rawDoc map[string]interface{}) Document {
@@ -399,51 +450,48 @@ func buildFieldQuery(field, value string) map[string]interface{} {
 	value = strings.TrimSpace(value)
 	valueLower := strings.ToLower(value)
 
-	// Phone numbers support prefix for typing partial numbers
+	// Phone numbers: exact term for full (>=10 char) numbers; add prefix only for partial typing.
+	// Source records are trimmed during ingestion, so legacy padded-whitespace variants are unnecessary.
 	if field == "mobile" || field == "alt" {
-		// Exact match (plus padded legacy variants) or prefix for typing partial numbers
-		shouldClause := paddedTermClauses(field, valueLower)
-		shouldClause = append(shouldClause, map[string]interface{}{
-			// Prefix for partial numbers
-			"prefix": map[string]interface{}{
-				field: valueLower,
-			},
-		})
+		if len(valueLower) >= 10 {
+			return map[string]interface{}{
+				"term": map[string]interface{}{
+					field: valueLower,
+				},
+			}
+		}
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should":               shouldClause,
+				"should": []map[string]interface{}{
+					{"term": map[string]interface{}{field: valueLower}},
+					{"prefix": map[string]interface{}{field: valueLower}},
+				},
 				"minimum_should_match": 1,
 			},
 		}
 	}
 
-	// ID field - exact term (plus padded legacy variants) or prefix
+	// ID field - exact term or prefix (trimmed on ingest)
 	if field == "id" || field == "oid" {
-		shouldClause := paddedTermClauses(field, valueLower)
-		shouldClause = append(shouldClause, map[string]interface{}{
-			"prefix": map[string]interface{}{
-				field: valueLower,
-			},
-		})
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should":               shouldClause,
+				"should": []map[string]interface{}{
+					{"term": map[string]interface{}{field: valueLower}},
+					{"prefix": map[string]interface{}{field: valueLower}},
+				},
 				"minimum_should_match": 1,
 			},
 		}
 	}
 
-	// Email field - exact term (plus padded legacy variants) or prefix
+	// Email field - exact term or prefix (trimmed on ingest)
 	if field == "email" {
-		shouldClause := paddedTermClauses(field, valueLower)
-		shouldClause = append(shouldClause, map[string]interface{}{
-			"prefix": map[string]interface{}{
-				field: valueLower,
-			},
-		})
 		return map[string]interface{}{
 			"bool": map[string]interface{}{
-				"should":               shouldClause,
+				"should": []map[string]interface{}{
+					{"term": map[string]interface{}{field: valueLower}},
+					{"prefix": map[string]interface{}{field: valueLower}},
+				},
 				"minimum_should_match": 1,
 			},
 		}
@@ -847,13 +895,13 @@ func (s *OpenSearchService) Search(parent context.Context, req SearchRequest) (*
 }
 
 func (s *OpenSearchService) FinalizeIndex() error {
-	// Re-enable refresh and keep one copy in each of the three availability zones.
-	settings := `{
+	// Re-enable refresh and apply configured replica count.
+	settings := fmt.Sprintf(`{
 		"settings": {
-			"number_of_replicas": 2,
+			"number_of_replicas": %d,
 			"refresh_interval": "1s"
 		}
-	}`
+	}`, s.cfg.OpenSearchReplicas)
 
 	resp, err := s.api.Indices.Settings.Put(
 		context.Background(),
