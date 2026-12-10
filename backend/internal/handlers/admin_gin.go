@@ -246,15 +246,6 @@ func (h *AdminGinHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
-	// SECURITY: Validate daily search limit has a maximum
-	if req.DailySearchLimit > maxDailySearchLimit {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":     fmt.Sprintf("daily_search_limit cannot exceed %d", maxDailySearchLimit),
-			"max_limit": maxDailySearchLimit,
-		})
-		return
-	}
-
 	// Validate region if provided
 	if req.Region != "" && req.Region != "pan-india" && req.Region != "delhi-ncr" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "region must be either 'pan-india' or 'delhi-ncr'"})
@@ -264,6 +255,15 @@ func (h *AdminGinHandler) UpdateUser(c *gin.Context) {
 	user, err := h.userRepo.GetByID(c.Request.Context(), userID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+
+	// SECURITY: Validate daily search limit cap for non-admin accounts
+	if user.Role != models.RoleAdmin && req.DailySearchLimit > maxDailySearchLimit {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":     fmt.Sprintf("daily_search_limit cannot exceed %d", maxDailySearchLimit),
+			"max_limit": maxDailySearchLimit,
+		})
 		return
 	}
 
