@@ -356,6 +356,45 @@ export function UsersTab({ token }: UsersTabProps) {
     }
   };
 
+  const handleBulkDelete = async () => {
+    if (selectedUserIds.size === 0) return;
+
+    const selectedUsers = users.filter((u) => selectedUserIds.has(u.id));
+    const deletable = selectedUsers.filter((u) => u.role !== "admin");
+    const skippedAdmins = selectedUsers.length - deletable.length;
+
+    if (deletable.length === 0) {
+      alert("Admin accounts cannot be bulk deleted.");
+      return;
+    }
+
+    const skipNote =
+      skippedAdmins > 0
+        ? ` (${skippedAdmins} admin account${skippedAdmins === 1 ? "" : "s"} will be skipped)`
+        : "";
+    if (
+      !confirm(
+        `Are you sure you want to permanently delete ${deletable.length} selected user(s)${skipNote}? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+
+    setBulkUpdating(true);
+    try {
+      await Promise.all(
+        deletable.map((user) => adminService.deleteUser(user.id, token))
+      );
+      clearSelection();
+      reloadCurrentPage();
+    } catch (error) {
+      console.error("Failed to bulk delete users:", error);
+      alert("Failed to delete some selected users");
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
+
   const handleToggleStatus = async (user: User) => {
     try {
       await adminService.toggleUserStatus(user.id, !user.is_active, token);
@@ -525,6 +564,15 @@ export function UsersTab({ token }: UsersTabProps) {
             >
               <Link2Off className="h-4 w-4 mr-1.5" />
               Disable 4L Linked
+            </Button>
+            <Button
+              onClick={handleBulkDelete}
+              disabled={bulkUpdating}
+              className="bg-rose-700 hover:bg-rose-800 text-white text-sm"
+              size="sm"
+            >
+              <Trash2 className="h-4 w-4 mr-1.5" />
+              Delete Selected
             </Button>
             <Button
               onClick={clearSelection}

@@ -29,6 +29,7 @@ func main() {
 	region := flag.String("region", "delhi-ncr", "Region for the data (default: delhi-ncr)")
 	offset := flag.Int("resume", 0, "Number of documents already ingested; skip this many")
 	batchSize := flag.Int("batch", 25000, "Batch size for bulk indexing")
+	workersFlag := flag.Int("workers", 0, "Explicit number of concurrent bulk workers (overrides INGEST_WORKERS / NumCPU*multiplier)")
 	flag.Parse()
 
 	if *csvFilePath == "" {
@@ -45,6 +46,9 @@ func main() {
 	// Load configuration
 	cfg := config.Load()
 	cfg.IngestBatchSize = *batchSize // Override batch size if provided
+	if *workersFlag > 0 {
+		cfg.IngestWorkers = *workersFlag
+	}
 
 	// Initialize OpenSearch service
 	openSearchService := services.NewOpenSearchService(cfg)
@@ -84,7 +88,7 @@ func main() {
 }
 
 func processCSV(file *os.File, region string, offset int, cfg *config.Config, openSearchService *services.OpenSearchService) error {
-	reader := csv.NewReader(bufio.NewReader(file))
+	reader := csv.NewReader(bufio.NewReaderSize(file, 4*1024*1024))
 	reader.LazyQuotes = true
 	reader.TrimLeadingSpace = true
 
@@ -95,16 +99,19 @@ func processCSV(file *os.File, region string, offset int, cfg *config.Config, op
 	var skippedRows int64
 	startTime := time.Now()
 
-	numWorkers := runtime.NumCPU() * cfg.IngestWorkerMultiplier
+	numWorkers := cfg.IngestWorkers
+	if numWorkers <= 0 {
+		numWorkers = runtime.NumCPU() * cfg.IngestWorkerMultiplier
+	}
 	if numWorkers < 1 {
 		numWorkers = 1
 	}
 	batchSize := cfg.IngestBatchSize
 
-	log.Printf("⚙️  Using %d workers", numWorkers)
+	log.Printf("⚙️  Using %d workers (replicas=%d, batch=%d)", numWorkers, cfg.OpenSearchReplicas, batchSize)
 
 	// Channels for worker pool
-	docChan := make(chan map[string]interface{}, batchSize*numWorkers)
+	docChan := make(chan map[string]interface{}, batchSize*2)
 	doneChan := make(chan struct{}, numWorkers)
 
 	// Track last checkpoint for resume capability
