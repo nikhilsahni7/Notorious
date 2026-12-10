@@ -12,6 +12,7 @@ import {
   History,
   Key,
   Link2,
+  Link2Off,
   MessageCircle,
   Plus,
   Power,
@@ -313,6 +314,48 @@ export function UsersTab({ token }: UsersTabProps) {
     }
   };
 
+  const handleBulkLinkedSearch = async (enabled: boolean) => {
+    if (selectedUserIds.size === 0) return;
+
+    const action = enabled ? "enable 4-level linked search for" : "disable 4-level linked search for";
+    if (
+      !confirm(
+        `Are you sure you want to ${action} ${selectedUserIds.size} selected user(s)?`
+      )
+    ) {
+      return;
+    }
+
+    const targets = users.filter((u) => selectedUserIds.has(u.id));
+    setBulkUpdating(true);
+    try {
+      await Promise.all(
+        targets.map((user) =>
+          adminService.updateUser(
+            user.id,
+            {
+              name: user.name,
+              phone: user.phone || "",
+              region: user.region || "pan-india",
+              daily_search_limit: user.daily_search_limit,
+              device_limit: user.device_limit || 1,
+              is_active: user.is_active,
+              linked_search_enabled: enabled,
+            },
+            token
+          )
+        )
+      );
+      clearSelection();
+      reloadCurrentPage();
+    } catch (error) {
+      console.error(`Failed to ${action} users:`, error);
+      alert(`Failed to ${action} users`);
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
+
   const handleToggleStatus = async (user: User) => {
     try {
       await adminService.toggleUserStatus(user.id, !user.is_active, token);
@@ -464,6 +507,24 @@ export function UsersTab({ token }: UsersTabProps) {
             >
               <UserX className="h-4 w-4 mr-1.5" />
               Deactivate
+            </Button>
+            <Button
+              onClick={() => handleBulkLinkedSearch(true)}
+              disabled={bulkUpdating}
+              className="bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-sm"
+              size="sm"
+            >
+              <Link2 className="h-4 w-4 mr-1.5" />
+              Enable 4L Linked
+            </Button>
+            <Button
+              onClick={() => handleBulkLinkedSearch(false)}
+              disabled={bulkUpdating}
+              className="bg-slate-600 hover:bg-slate-700 text-white text-sm"
+              size="sm"
+            >
+              <Link2Off className="h-4 w-4 mr-1.5" />
+              Disable 4L Linked
             </Button>
             <Button
               onClick={clearSelection}
