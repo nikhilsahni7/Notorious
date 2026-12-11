@@ -223,6 +223,10 @@ func (r *UserRepository) buildListFilters(role, region, search, status string) (
 }
 
 func (r *UserRepository) List(ctx context.Context, role, region, search, status, platform string, limit, offset int) ([]*models.User, int, error) {
+	return r.ListSorted(ctx, role, region, search, status, platform, "", limit, offset)
+}
+
+func (r *UserRepository) ListSorted(ctx context.Context, role, region, search, status, platform, sortBy string, limit, offset int) ([]*models.User, int, error) {
 	users := make([]*models.User, 0)
 	where, args := r.buildListFilters(role, region, search, status)
 	if platform != "" && platform != "all" {
@@ -242,6 +246,11 @@ func (r *UserRepository) List(ctx context.Context, role, region, search, status,
 		return users, 0, err
 	}
 
+	orderClause := "ORDER BY created_at DESC"
+	if sortBy == "knightout_first" {
+		orderClause = "ORDER BY CASE WHEN COALESCE(platform, 'knotorious') = 'knightout' THEN 0 ELSE 1 END, created_at DESC"
+	}
+
 	argIdx := len(args) + 1
 	query := fmt.Sprintf(`
 		SELECT id, email, password_hash, name, COALESCE(phone, '') as phone, role, daily_search_limit,
@@ -253,9 +262,9 @@ func (r *UserRepository) List(ctx context.Context, role, region, search, status,
 		       device_limit
 		FROM users
 		%s
-		ORDER BY created_at DESC
+		%s
 		LIMIT $%d OFFSET $%d
-	`, where, argIdx, argIdx+1)
+	`, where, orderClause, argIdx, argIdx+1)
 
 	listArgs := append(append([]interface{}{}, args...), limit, offset)
 	rows, err := r.db.Pool.Query(ctx, query, listArgs...)

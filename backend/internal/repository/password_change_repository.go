@@ -88,7 +88,7 @@ func (r *PasswordChangeRepository) ListByStatus(ctx context.Context, status stri
 			SELECT 
 				pcr.id, pcr.user_id, pcr.reason, pcr.status, pcr.admin_notes,
 				pcr.created_at, pcr.updated_at, pcr.processed_by,
-				u.email, u.name
+				u.email, u.name, COALESCE(u.platform, 'knotorious') as user_platform
 			FROM password_change_requests pcr
 			JOIN users u ON pcr.user_id = u.id
 			WHERE pcr.reason = 'Self-service password change'
@@ -101,7 +101,7 @@ func (r *PasswordChangeRepository) ListByStatus(ctx context.Context, status stri
 			SELECT 
 				pcr.id, pcr.user_id, pcr.reason, pcr.status, pcr.admin_notes,
 				pcr.created_at, pcr.updated_at, pcr.processed_by,
-				u.email, u.name
+				u.email, u.name, COALESCE(u.platform, 'knotorious') as user_platform
 			FROM password_change_requests pcr
 			JOIN users u ON pcr.user_id = u.id
 			WHERE pcr.status = $1 AND pcr.reason != 'Self-service password change'
@@ -122,7 +122,7 @@ func (r *PasswordChangeRepository) ListByStatus(ctx context.Context, status stri
 		if err := rows.Scan(
 			&req.ID, &req.UserID, &req.Reason, &req.Status, &req.AdminNotes,
 			&req.CreatedAt, &req.UpdatedAt, &req.ProcessedBy,
-			&req.UserEmail, &req.UserName,
+			&req.UserEmail, &req.UserName, &req.UserPlatform,
 		); err != nil {
 			return requests, err
 		}

@@ -13,6 +13,7 @@ export interface PasswordChangeRequest {
 export interface PasswordChangeRequestWithUser extends PasswordChangeRequest {
   user_email: string;
   user_name: string;
+  user_platform?: string;
 }
 
 export const passwordService = {

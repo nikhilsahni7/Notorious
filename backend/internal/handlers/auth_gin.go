@@ -226,6 +226,7 @@ func (h *AuthGinHandler) RequestAccess(c *gin.Context) {
 		Email                   string `json:"email" binding:"required,email"`
 		Name                    string `json:"name" binding:"required"`
 		Phone                   string `json:"phone" binding:"required"`
+		Platform                string `json:"platform"`
 		RequestedSearchesPerDay int    `json:"requested_searches_per_day" binding:"required,min=1,max=10000"`
 	}
 
@@ -236,11 +237,13 @@ func (h *AuthGinHandler) RequestAccess(c *gin.Context) {
 
 	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
 	req.Phone = strings.TrimSpace(req.Phone)
+	reqPlatform := auth.ResolveRequestPlatform(c.GetHeader("Origin"), c.GetHeader("X-Platform"), req.Platform)
 
 	userRequest := &models.UserRequest{
 		Email:                   req.Email,
 		Name:                    req.Name,
 		Phone:                   req.Phone,
+		Platform:                reqPlatform,
 		RequestedSearchesPerDay: req.RequestedSearchesPerDay,
 	}
 

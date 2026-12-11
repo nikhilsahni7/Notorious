@@ -61,6 +61,7 @@ export interface UserRequest {
   email: string;
   name: string;
   phone: string;
+  platform?: string;
   requested_searches_per_day: number;
   status: string;
   created_at: string;
@@ -266,7 +267,8 @@ export const adminService = {
     search = "",
     region = "all",
     status = "all",
-    platform = "all"
+    platform = "all",
+    sort = ""
   ): Promise<{
     users: User[];
     total: number;
@@ -284,6 +286,7 @@ export const adminService = {
     }
     if (status !== "all") params.set("status", status);
     if (platform && platform !== "all") params.set("platform", platform);
+    if (sort) params.set("sort", sort);
     return apiRequest(`${API_CONFIG.ENDPOINTS.ADMIN.USERS}?${params.toString()}`, {
       method: "GET",
       token,

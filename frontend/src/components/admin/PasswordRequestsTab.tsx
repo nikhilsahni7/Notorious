@@ -13,7 +13,13 @@ export function PasswordRequestsTab({ token }: PasswordRequestsTabProps) {
   const [loading, setLoading] = useState(true);
   const [requests, setRequests] = useState<PasswordChangeRequestWithUser[]>([]);
   const [filter, setFilter] = useState<"pending" | "approved" | "rejected" | "self-changed">("pending");
+  const [platformFilter, setPlatformFilter] = useState<"all" | "knotorious" | "knightout">("all");
   const [processingId, setProcessingId] = useState<string | null>(null);
+
+  const visibleRequests = requests.filter((r) => {
+    const p = r.user_platform === "knightout" ? "knightout" : "knotorious";
+    return platformFilter === "all" || p === platformFilter;
+  });
 
   useEffect(() => {
     loadRequests();
@@ -125,7 +131,31 @@ export function PasswordRequestsTab({ token }: PasswordRequestsTabProps) {
         </div>
       </div>
 
-      {requests.length === 0 ? (
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <span className="text-sm text-gray-400 mr-1">Platform:</span>
+        {(["all", "knotorious", "knightout"] as const).map((plat) => (
+          <button
+            key={plat}
+            type="button"
+            onClick={() => setPlatformFilter(plat)}
+            className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
+              platformFilter === plat
+                ? plat === "knightout"
+                  ? "bg-amber-500 text-black font-medium"
+                  : "bg-pink-500 text-white"
+                : "bg-[#2D1B4E] text-gray-300 hover:bg-[#3D2B5E]"
+            }`}
+          >
+            {plat === "all"
+              ? "All platforms"
+              : plat === "knightout"
+              ? "Knight Out"
+              : "Knotorious"}
+          </button>
+        ))}
+      </div>
+
+      {visibleRequests.length === 0 ? (
         <div className="text-center py-12 text-gray-400 bg-[#2D1B4E] rounded-lg border border-gray-700">
           <Clock className="h-12 w-12 mx-auto mb-4 opacity-50" />
           <p className="text-lg">No {filter === "self-changed" ? "self-changed logs" : `${filter} requests`}</p>
@@ -153,11 +183,29 @@ export function PasswordRequestsTab({ token }: PasswordRequestsTabProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-700">
-                {requests.map((request) => (
-                  <tr key={request.id} className="hover:bg-[#1a0f2e] transition-colors">
+                {visibleRequests.map((request) => (
+                  <tr
+                    key={request.id}
+                    className={`hover:bg-[#1a0f2e] transition-colors ${
+                      request.user_platform === "knightout"
+                        ? "border-l-2 border-l-amber-400/80"
+                        : ""
+                    }`}
+                  >
                     <td className="px-4 py-3">
                       <div className="text-sm">
-                        <div className="font-medium text-white">{request.user_name}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-white">{request.user_name}</span>
+                          <span
+                            className={`inline-flex rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                              request.user_platform === "knightout"
+                                ? "bg-amber-500/20 text-amber-300"
+                                : "bg-indigo-500/15 text-indigo-300"
+                            }`}
+                          >
+                            {request.user_platform === "knightout" ? "Knight Out" : "Knotorious"}
+                          </span>
+                        </div>
                         <div className="text-gray-400 text-xs">{request.user_email}</div>
                       </div>
                     </td>

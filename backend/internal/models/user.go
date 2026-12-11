@@ -54,6 +54,7 @@ type UserRequest struct {
 	Email                   string     `json:"email" db:"email"`
 	Name                    string     `json:"name" db:"name"`
 	Phone                   string     `json:"phone" db:"phone"`
+	Platform                string     `json:"platform" db:"platform"`
 	RequestedSearchesPerDay int        `json:"requested_searches_per_day" db:"requested_searches_per_day"`
 	Status                  string     `json:"status" db:"status"`
 	CreatedAt               time.Time  `json:"created_at" db:"created_at"`
@@ -102,6 +103,7 @@ type PasswordChangeRequest struct {
 
 type PasswordChangeRequestWithUser struct {
 	PasswordChangeRequest
-	UserEmail string `json:"user_email" db:"user_email"`
-	UserName  string `json:"user_name" db:"user_name"`
+	UserEmail    string `json:"user_email" db:"user_email"`
+	UserName     string `json:"user_name" db:"user_name"`
+	UserPlatform string `json:"user_platform" db:"user_platform"`
 }

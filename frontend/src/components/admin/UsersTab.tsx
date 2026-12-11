@@ -71,6 +71,7 @@ export function UsersTab({ token }: UsersTabProps) {
   >("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [platformFilter, setPlatformFilter] = useState<"all" | "knotorious" | "knightout">("all");
+  const [knightOutFirst, setKnightOutFirst] = useState(false);
   const [resettingUserId, setResettingUserId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
@@ -115,7 +116,7 @@ export function UsersTab({ token }: UsersTabProps) {
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, regionFilter, statusFilter, platformFilter]);
+  }, [searchQuery, regionFilter, statusFilter, platformFilter, knightOutFirst]);
 
   useEffect(() => {
     const isFirstLoad = !hasLoadedInitially;
@@ -125,14 +126,22 @@ export function UsersTab({ token }: UsersTabProps) {
 
     const delayDebounceFn = setTimeout(
       () => {
-        loadUsers(currentPage, searchQuery, regionFilter, statusFilter, platformFilter, isFirstLoad);
+        loadUsers(
+          currentPage,
+          searchQuery,
+          regionFilter,
+          statusFilter,
+          platformFilter,
+          knightOutFirst ? "knightout_first" : "",
+          isFirstLoad
+        );
       },
       isFirstLoad ? 0 : 300
     );
 
     return () => clearTimeout(delayDebounceFn);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPage, searchQuery, regionFilter, statusFilter, platformFilter]);
+  }, [currentPage, searchQuery, regionFilter, statusFilter, platformFilter, knightOutFirst]);
 
   const loadUsers = async (
     page: number,
@@ -140,6 +149,7 @@ export function UsersTab({ token }: UsersTabProps) {
     region: "all" | "pan-india" | "delhi-ncr",
     status: "all" | "active" | "inactive",
     platform: "all" | "knotorious" | "knightout",
+    sort: "" | "knightout_first",
     isInitialLoad: boolean
   ) => {
     if (isInitialLoad) {
@@ -156,7 +166,8 @@ export function UsersTab({ token }: UsersTabProps) {
         query,
         region,
         status,
-        platform
+        platform,
+        sort
       );
       setUsers(data.users || []);
       setTotalCount(data.total || 0);
@@ -176,7 +187,15 @@ export function UsersTab({ token }: UsersTabProps) {
   };
 
   const reloadCurrentPage = () => {
-    loadUsers(currentPage, searchQuery, regionFilter, statusFilter, platformFilter, false);
+    loadUsers(
+      currentPage,
+      searchQuery,
+      regionFilter,
+      statusFilter,
+      platformFilter,
+      knightOutFirst ? "knightout_first" : "",
+      false
+    );
   };
 
   const handleResetDailyUsage = async (user: User) => {
@@ -344,6 +363,7 @@ export function UsersTab({ token }: UsersTabProps) {
               device_limit: user.device_limit || 1,
               is_active: user.is_active,
               linked_search_enabled: enabled,
+              platform: user.platform || "knotorious",
             },
             token
           )
@@ -421,6 +441,7 @@ export function UsersTab({ token }: UsersTabProps) {
           device_limit: user.device_limit || 1,
           is_active: user.is_active,
           linked_search_enabled: next,
+          platform: user.platform || "knotorious",
         },
         token
       );
@@ -543,6 +564,19 @@ export function UsersTab({ token }: UsersTabProps) {
                 : "Knotorious"}
             </button>
           ))}
+          <button
+            type="button"
+            aria-pressed={knightOutFirst}
+            onClick={() => setKnightOutFirst((prev) => !prev)}
+            title="Pin Knight Out users to the top of the list"
+            className={`ml-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50 ${
+              knightOutFirst
+                ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/60"
+                : "bg-[#2D1B4E]/80 text-gray-300 hover:bg-[#3D2B5E]"
+            }`}
+          >
+            {knightOutFirst ? "★ Knight Out on Top" : "Knight Out on Top"}
+          </button>
         </div>
       </div>
 
@@ -668,6 +702,10 @@ export function UsersTab({ token }: UsersTabProps) {
                 <tr
                   key={user.id}
                   className={`transition-colors duration-150 hover:bg-white/[0.03] ${
+                    user.platform === "knightout"
+                      ? "border-l-2 border-l-amber-400/80 bg-amber-500/[0.03]"
+                      : ""
+                  } ${
                     selectedUserIds.has(user.id) ? "bg-purple-500/[0.08]" : ""
                   }`}
                 >

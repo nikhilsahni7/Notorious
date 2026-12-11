@@ -20,12 +20,15 @@ func NewUserRequestRepository(db *database.DB) *UserRequestRepository {
 }
 
 func (r *UserRequestRepository) Create(ctx context.Context, req *models.UserRequest) error {
+	if req.Platform == "" {
+		req.Platform = "knotorious"
+	}
 	query := `
 		INSERT INTO user_requests (
-			email, name, phone, requested_searches_per_day,
+			email, name, phone, platform, requested_searches_per_day,
 			ip_address, country, city, device_type, browser, os, user_agent
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING id, created_at, status
 	`
 
@@ -33,6 +36,7 @@ func (r *UserRequestRepository) Create(ctx context.Context, req *models.UserRequ
 		req.Email,
 		req.Name,
 		req.Phone,
+		req.Platform,
 		req.RequestedSearchesPerDay,
 		req.IPAddress,
 		req.Country,
@@ -47,7 +51,8 @@ func (r *UserRequestRepository) Create(ctx context.Context, req *models.UserRequ
 func (r *UserRequestRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.UserRequest, error) {
 	var req models.UserRequest
 	query := `
-		SELECT id, email, name, phone, requested_searches_per_day, status, created_at, admin_notes,
+		SELECT id, email, name, phone, COALESCE(platform, 'knotorious') as platform,
+		       requested_searches_per_day, status, created_at, admin_notes,
 		       ip_address, country, city, device_type, browser, os, user_agent
 		FROM user_requests
 		WHERE id = $1
@@ -58,6 +63,7 @@ func (r *UserRequestRepository) GetByID(ctx context.Context, id uuid.UUID) (*mod
 		&req.Email,
 		&req.Name,
 		&req.Phone,
+		&req.Platform,
 		&req.RequestedSearchesPerDay,
 		&req.Status,
 		&req.CreatedAt,
@@ -81,7 +87,8 @@ func (r *UserRequestRepository) GetByID(ctx context.Context, id uuid.UUID) (*mod
 func (r *UserRequestRepository) ListByStatus(ctx context.Context, status string, limit, offset int) ([]*models.UserRequest, error) {
 	requests := make([]*models.UserRequest, 0)
 	query := `
-		SELECT id, email, name, phone, requested_searches_per_day, status, created_at, admin_notes,
+		SELECT id, email, name, phone, COALESCE(platform, 'knotorious') as platform,
+		       requested_searches_per_day, status, created_at, admin_notes,
 		       ip_address, country, city, device_type, browser, os, user_agent
 		FROM user_requests
 		WHERE status = $1
@@ -102,6 +109,7 @@ func (r *UserRequestRepository) ListByStatus(ctx context.Context, status string,
 			&req.Email,
 			&req.Name,
 			&req.Phone,
+			&req.Platform,
 			&req.RequestedSearchesPerDay,
 			&req.Status,
 			&req.CreatedAt,

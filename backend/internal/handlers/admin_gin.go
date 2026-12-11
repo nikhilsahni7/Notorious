@@ -141,6 +141,7 @@ func (h *AdminGinHandler) ListUsers(c *gin.Context) {
 	search := c.Query("search")
 	status := c.Query("status")
 	platform := c.Query("platform")
+	sortBy := c.Query("sort")
 	if status != "" && status != "all" && status != "active" && status != "inactive" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status"})
 		return
@@ -160,7 +161,7 @@ func (h *AdminGinHandler) ListUsers(c *gin.Context) {
 		offset = 0
 	}
 
-	users, total, err := h.userRepo.List(c.Request.Context(), role, region, search, status, platform, limit, offset)
+	users, total, err := h.userRepo.ListSorted(c.Request.Context(), role, region, search, status, platform, sortBy, limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch users"})
 		return
