@@ -30,9 +30,15 @@ func (r *UserRepository) Create(ctx context.Context, user *models.User) error {
 	normalizedEmail := strings.ToLower(strings.TrimSpace(user.Email))
 	normalizedPhone := strings.TrimSpace(user.Phone)
 
+	platform := strings.ToLower(strings.TrimSpace(user.Platform))
+	if platform == "" {
+		platform = "knotorious"
+	}
+	user.Platform = platform
+
 	query := `
-		INSERT INTO users (email, password_hash, name, phone, role, region, daily_search_limit, is_active, device_limit)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO users (email, password_hash, name, phone, role, region, platform, daily_search_limit, is_active, device_limit)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING id, created_at, updated_at, searches_used_today, last_reset_date
 	`
 
@@ -43,6 +49,7 @@ func (r *UserRepository) Create(ctx context.Context, user *models.User) error {
 		normalizedPhone,
 		user.Role,
 		user.Region,
+		platform,
 		user.DailySearchLimit,
 		user.IsActive,
 		user.DeviceLimit,
@@ -56,7 +63,9 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*models.
 		       searches_used_today, is_active, COALESCE(linked_search_enabled, false) as linked_search_enabled,
 		       created_at, updated_at, last_reset_date,
 		       COALESCE(last_search_query, '') as last_search_query,
-		       COALESCE(region, 'pan-india') as region, device_limit
+		       COALESCE(region, 'pan-india') as region,
+		       COALESCE(platform, 'knotorious') as platform,
+		       device_limit
 		FROM users
 		WHERE lower(trim(email)) = lower(trim($1))
 	`
@@ -77,6 +86,7 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*models.
 		&user.LastResetDate,
 		&user.LastSearchQuery,
 		&user.Region,
+		&user.Platform,
 		&user.DeviceLimit,
 	)
 
@@ -94,7 +104,9 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Use
 		       searches_used_today, is_active, COALESCE(linked_search_enabled, false) as linked_search_enabled,
 		       created_at, updated_at, last_reset_date,
 		       COALESCE(last_search_query, '') as last_search_query,
-		       COALESCE(region, 'pan-india') as region, device_limit,
+		       COALESCE(region, 'pan-india') as region,
+		       COALESCE(platform, 'knotorious') as platform,
+		       device_limit,
 		       notification_prefs
 		FROM users
 		WHERE id = $1
@@ -116,6 +128,7 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Use
 		&user.LastResetDate,
 		&user.LastSearchQuery,
 		&user.Region,
+		&user.Platform,
 		&user.DeviceLimit,
 		&user.NotificationPrefs,
 	)
@@ -128,11 +141,17 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Use
 }
 
 func (r *UserRepository) Update(ctx context.Context, user *models.User) error {
+	platform := strings.ToLower(strings.TrimSpace(user.Platform))
+	if platform == "" {
+		platform = "knotorious"
+	}
+	user.Platform = platform
+
 	query := `
 		UPDATE users
-		SET name = $1, phone = $2, region = $3, daily_search_limit = $4, is_active = $5,
-		    linked_search_enabled = $6, updated_at = $7, device_limit = $8
-		WHERE id = $9
+		SET name = $1, phone = $2, region = $3, platform = $4, daily_search_limit = $5, is_active = $6,
+		    linked_search_enabled = $7, updated_at = $8, device_limit = $9
+		WHERE id = $10
 	`
 
 	user.UpdatedAt = time.Now()
@@ -140,6 +159,7 @@ func (r *UserRepository) Update(ctx context.Context, user *models.User) error {
 		user.Name,
 		user.Phone,
 		user.Region,
+		platform,
 		user.DailySearchLimit,
 		user.IsActive,
 		user.LinkedSearchEnabled,
@@ -202,9 +222,19 @@ func (r *UserRepository) buildListFilters(role, region, search, status string) (
 	return where, args
 }
 
-func (r *UserRepository) List(ctx context.Context, role, region, search, status string, limit, offset int) ([]*models.User, int, error) {
+func (r *UserRepository) List(ctx context.Context, role, region, search, status, platform string, limit, offset int) ([]*models.User, int, error) {
 	users := make([]*models.User, 0)
 	where, args := r.buildListFilters(role, region, search, status)
+	if platform != "" && platform != "all" {
+		argIdx := len(args) + 1
+		cond := fmt.Sprintf("COALESCE(platform, 'knotorious') = $%d", argIdx)
+		if where == "" {
+			where = "WHERE " + cond
+		} else {
+			where += " AND " + cond
+		}
+		args = append(args, platform)
+	}
 
 	countQuery := "SELECT COUNT(*) FROM users " + where
 	var total int
@@ -219,6 +249,7 @@ func (r *UserRepository) List(ctx context.Context, role, region, search, status 
 		       created_at, updated_at, last_reset_date,
 		       COALESCE(last_search_query, '') as last_search_query,
 		       COALESCE(region, 'pan-india') as region,
+		       COALESCE(platform, 'knotorious') as platform,
 		       device_limit
 		FROM users
 		%s
@@ -251,6 +282,7 @@ func (r *UserRepository) List(ctx context.Context, role, region, search, status 
 			&user.LastResetDate,
 			&user.LastSearchQuery,
 			&user.Region,
+			&user.Platform,
 			&user.DeviceLimit,
 		); err != nil {
 			return users, 0, err

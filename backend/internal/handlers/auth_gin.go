@@ -46,6 +46,7 @@ func (h *AuthGinHandler) Login(c *gin.Context) {
 	var req struct {
 		Email    string `json:"email" binding:"required"`
 		Password string `json:"password" binding:"required"`
+		Platform string `json:"platform"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -82,6 +83,23 @@ func (h *AuthGinHandler) Login(c *gin.Context) {
 
 	log.Printf("AUTH_LOGIN: password verified email=%s user_id=%s role=%s", req.Email, user.ID, user.Role)
 
+	// Platform isolation: admins may log into both Knotorious and Knight Out,
+	// while regular users are restricted strictly to their assigned platform.
+	userPlatform := auth.NormalizePlatform(user.Platform)
+	if userPlatform == "" {
+		userPlatform = auth.PlatformKnotorious
+	}
+	user.Platform = userPlatform
+	reqPlatform := auth.ResolveRequestPlatform(c.GetHeader("Origin"), c.GetHeader("X-Platform"), req.Platform)
+	if user.Role != models.RoleAdmin && userPlatform != reqPlatform {
+		log.Printf("AUTH_LOGIN: platform mismatch email=%s user_id=%s user_platform=%s req_platform=%s", req.Email, user.ID, userPlatform, reqPlatform)
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "This account is not authorized for this platform.",
+			"code":  "PLATFORM_MISMATCH",
+		})
+		return
+	}
+
 	// Device Limit Check (Skip for Admins)
 	if user.Role != models.RoleAdmin && h.sessionRepo != nil {
 		activeSessions, err := h.sessionRepo.CountActiveSessions(c.Request.Context(), user.ID)
@@ -105,7 +123,7 @@ func (h *AuthGinHandler) Login(c *gin.Context) {
 		}
 	}
 
-	token, err := h.jwtManager.Generate(user.ID, user.Email, string(user.Role))
+	token, err := h.jwtManager.GenerateForPlatform(user.ID, user.Email, string(user.Role), userPlatform)
 	if err != nil {
 		log.Printf("AUTH_LOGIN: token generation failed email=%s user_id=%s err=%v", req.Email, user.ID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})

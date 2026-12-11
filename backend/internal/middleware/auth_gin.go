@@ -116,6 +116,25 @@ func (m *GinAuthMiddleware) AuthRequired() gin.HandlerFunc {
 			return
 		}
 
+		// Platform isolation: non-admin tokens issued for one platform cannot
+		// access API endpoints from the other platform's origin or header.
+		if claims.Role != "admin" {
+			tokenPlatform := auth.NormalizePlatform(claims.Platform)
+			if tokenPlatform == "" {
+				tokenPlatform = auth.PlatformKnotorious
+			}
+			reqPlatform := auth.ResolveRequestPlatform(c.GetHeader("Origin"), c.GetHeader("X-Platform"), "")
+			if reqPlatform != "" && tokenPlatform != reqPlatform {
+				log.Printf("AUTH_REJECT reason=platform_mismatch token_platform=%s req_platform=%s", tokenPlatform, reqPlatform)
+				c.JSON(http.StatusForbidden, gin.H{
+					"error": "This account is not authorized for this platform.",
+					"code":  "PLATFORM_MISMATCH",
+				})
+				c.Abort()
+				return
+			}
+		}
+
 		// Check if session exists in DB (enforce revocation)
 		// Only for regular users, admin sessions are handled differently (or we can add admin session check too, but let's stick to user sessions for now)
 		// Actually, admin sessions are in a different table. If role is admin, we might skip this or check admin_sessions.

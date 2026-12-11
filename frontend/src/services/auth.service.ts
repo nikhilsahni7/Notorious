@@ -13,6 +13,7 @@ export interface LoginResponse {
     email: string;
     name: string;
     role: string;
+    platform?: string;
     daily_search_limit: number;
     searches_used_today: number;
     is_active: boolean;
@@ -30,7 +31,7 @@ export const authService = {
   login: async (data: LoginRequest): Promise<LoginResponse> => {
     return apiRequest(API_CONFIG.ENDPOINTS.AUTH.LOGIN, {
       method: "POST",
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...data, platform: "knotorious" }),
     });
   },
 

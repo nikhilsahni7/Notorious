@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -133,15 +134,26 @@ func main() {
 
 	// CORS configuration - allow frontend origins and common headers
 
+	allowOrigins := []string{
+		"http://localhost:3000", "http://localhost:3001",
+		"https://knotorious.us", "https://notorious-sigma.vercel.app",
+		"https://www.knotorious.us", "https://jobhuntworldknotorious.online", "https://www.jobhuntworldknotorious.online",
+		"https://knotorious.sbs", "https://www.knotorious.sbs", "https://knotoriousai.online",
+		"https://www.knotoriousai.online", "https://notoriousapp.netlify.app/", "https://www.notoriousapp.netlify.app/",
+		"https://knightout.online", "https://www.knightout.online",
+	}
+	for _, envName := range []string{"EXTRA_CORS_ORIGINS", "KNIGHTOUT_ORIGINS", "KNOTORIOUS_ORIGINS"} {
+		for _, item := range strings.Split(os.Getenv(envName), ",") {
+			if origin := strings.TrimSpace(item); origin != "" {
+				allowOrigins = append(allowOrigins, origin)
+			}
+		}
+	}
+
 	r.Use(cors.New(cors.Config{
-		AllowOrigins: []string{"http://localhost:3000", "http://localhost:3001",
-			"https://knotorious.us", "https://notorious-sigma.vercel.app",
-			"https://www.knotorious.us", "https://jobhuntworldknotorious.online", "https://www.jobhuntworldknotorious.online",
-			"https://knotorious.sbs", "https://www.knotorious.sbs", "https://knotoriousai.online",
-			"https://www.knotoriousai.online", "https://notoriousapp.netlify.app/", "https://www.notoriousapp.netlify.app/",
-		},
+		AllowOrigins:     allowOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Platform"},
 		ExposeHeaders:    []string{"Content-Length"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,

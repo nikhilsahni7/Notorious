@@ -8,6 +8,7 @@ export interface User {
   phone: string;
   role: string;
   region: string; // "pan-india" or "delhi-ncr"
+  platform?: string; // "knotorious" or "knightout"
   daily_search_limit: number;
   device_limit: number;
   searches_used_today: number;
@@ -264,7 +265,8 @@ export const adminService = {
     offset = 0,
     search = "",
     region = "all",
-    status = "all"
+    status = "all",
+    platform = "all"
   ): Promise<{
     users: User[];
     total: number;
@@ -281,6 +283,7 @@ export const adminService = {
       params.set("region", region);
     }
     if (status !== "all") params.set("status", status);
+    if (platform && platform !== "all") params.set("platform", platform);
     return apiRequest(`${API_CONFIG.ENDPOINTS.ADMIN.USERS}?${params.toString()}`, {
       method: "GET",
       token,

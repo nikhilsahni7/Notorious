@@ -70,6 +70,7 @@ export function UsersTab({ token }: UsersTabProps) {
     "all" | "pan-india" | "delhi-ncr"
   >("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [platformFilter, setPlatformFilter] = useState<"all" | "knotorious" | "knightout">("all");
   const [resettingUserId, setResettingUserId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
@@ -114,7 +115,7 @@ export function UsersTab({ token }: UsersTabProps) {
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, regionFilter, statusFilter]);
+  }, [searchQuery, regionFilter, statusFilter, platformFilter]);
 
   useEffect(() => {
     const isFirstLoad = !hasLoadedInitially;
@@ -124,20 +125,21 @@ export function UsersTab({ token }: UsersTabProps) {
 
     const delayDebounceFn = setTimeout(
       () => {
-        loadUsers(currentPage, searchQuery, regionFilter, statusFilter, isFirstLoad);
+        loadUsers(currentPage, searchQuery, regionFilter, statusFilter, platformFilter, isFirstLoad);
       },
       isFirstLoad ? 0 : 300
     );
 
     return () => clearTimeout(delayDebounceFn);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPage, searchQuery, regionFilter, statusFilter]);
+  }, [currentPage, searchQuery, regionFilter, statusFilter, platformFilter]);
 
   const loadUsers = async (
     page: number,
     query: string,
     region: "all" | "pan-india" | "delhi-ncr",
     status: "all" | "active" | "inactive",
+    platform: "all" | "knotorious" | "knightout",
     isInitialLoad: boolean
   ) => {
     if (isInitialLoad) {
@@ -153,7 +155,8 @@ export function UsersTab({ token }: UsersTabProps) {
         offset,
         query,
         region,
-        status
+        status,
+        platform
       );
       setUsers(data.users || []);
       setTotalCount(data.total || 0);
@@ -173,7 +176,7 @@ export function UsersTab({ token }: UsersTabProps) {
   };
 
   const reloadCurrentPage = () => {
-    loadUsers(currentPage, searchQuery, regionFilter, statusFilter, false);
+    loadUsers(currentPage, searchQuery, regionFilter, statusFilter, platformFilter, false);
   };
 
   const handleResetDailyUsage = async (user: User) => {
@@ -518,6 +521,28 @@ export function UsersTab({ token }: UsersTabProps) {
               {status === "all" ? "All statuses" : status}
             </button>
           ))}
+          <span className="ml-3 mr-1 text-sm text-gray-400">Platform:</span>
+          {(["all", "knotorious", "knightout"] as const).map((plat) => (
+            <button
+              key={plat}
+              type="button"
+              aria-pressed={platformFilter === plat}
+              onClick={() => setPlatformFilter(plat)}
+              className={`rounded-lg px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/40 ${
+                platformFilter === plat
+                  ? plat === "knightout"
+                    ? "bg-amber-500 text-black font-medium"
+                    : "bg-pink-500 text-white"
+                  : "bg-[#2D1B4E]/80 text-gray-300 hover:bg-[#3D2B5E]"
+              }`}
+            >
+              {plat === "all"
+                ? "All platforms"
+                : plat === "knightout"
+                ? "Knight Out"
+                : "Knotorious"}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -691,15 +716,26 @@ export function UsersTab({ token }: UsersTabProps) {
                     </span>
                   </td>
                   <td className="px-3 py-2.5">
-                    <span
-                      className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${
-                        user.region === "delhi-ncr"
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-blue-500/15 text-blue-300"
-                      }`}
-                    >
-                      {user.region === "delhi-ncr" ? "Delhi-NCR" : "Pan-India"}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${
+                          user.region === "delhi-ncr"
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-blue-500/15 text-blue-300"
+                        }`}
+                      >
+                        {user.region === "delhi-ncr" ? "Delhi-NCR" : "Pan-India"}
+                      </span>
+                      <span
+                        className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${
+                          user.platform === "knightout"
+                            ? "bg-amber-500/20 text-amber-300"
+                            : "bg-indigo-500/15 text-indigo-300"
+                        }`}
+                      >
+                        {user.platform === "knightout" ? "Knight Out" : "Knotorious"}
+                      </span>
+                    </div>
                   </td>
                   <td className="px-3 py-2.5 text-sm tabular-nums text-gray-300">
                     {user.daily_search_limit}

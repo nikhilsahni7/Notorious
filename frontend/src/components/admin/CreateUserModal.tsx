@@ -23,6 +23,7 @@ export function CreateUserModal({
     name: "",
     phone: "",
     region: "pan-india",
+    platform: "knotorious",
     daily_search_limit: "100",
     is_active: true,
   });
@@ -115,6 +116,26 @@ export function CreateUserModal({
               }
               className="bg-[#2D1B4E] border-gray-600 text-white"
             />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-300 mb-1">
+              Platform *
+            </label>
+            <select
+              value={formData.platform}
+              onChange={(e) =>
+                setFormData({ ...formData, platform: e.target.value })
+              }
+              className="w-full px-3 py-2 bg-[#2D1B4E] border border-gray-600 rounded-md text-white focus:outline-none focus:ring-2 focus:ring-pink-500"
+              required
+            >
+              <option value="knotorious">Knotorious (Default)</option>
+              <option value="knightout">Knight Out (knightout.online)</option>
+            </select>
+            <p className="text-xs text-gray-400 mt-1">
+              Users can only log in to their assigned platform.
+            </p>
           </div>
 
           <div>

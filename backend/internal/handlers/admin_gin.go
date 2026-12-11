@@ -59,7 +59,8 @@ func (h *AdminGinHandler) CreateUser(c *gin.Context) {
 		Password         string `json:"password" binding:"required,min=6"`
 		Name             string `json:"name" binding:"required"`
 		Phone            string `json:"phone"`
-		Region           string `json:"region"` // "pan-india" or "delhi-ncr"
+		Region           string `json:"region"`   // "pan-india" or "delhi-ncr"
+		Platform         string `json:"platform"` // "knotorious" (default) or "knightout"
 		DailySearchLimit int    `json:"daily_search_limit" binding:"required,min=1"`
 		DeviceLimit      int    `json:"device_limit"`
 		IsActive         bool   `json:"is_active"`
@@ -91,6 +92,16 @@ func (h *AdminGinHandler) CreateUser(c *gin.Context) {
 		return
 	}
 
+	// Validate platform
+	platform := auth.PlatformKnotorious
+	if strings.TrimSpace(req.Platform) != "" {
+		platform = auth.NormalizePlatform(req.Platform)
+		if platform == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "platform must be either 'knotorious' or 'knightout'"})
+			return
+		}
+	}
+
 	passwordHash, err := auth.HashPassword(req.Password)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to hash password"})
@@ -104,6 +115,7 @@ func (h *AdminGinHandler) CreateUser(c *gin.Context) {
 		Phone:            req.Phone,
 		Role:             models.RoleUser,
 		Region:           req.Region,
+		Platform:         platform,
 		DailySearchLimit: req.DailySearchLimit,
 		DeviceLimit:      req.DeviceLimit,
 		IsActive:         req.IsActive,
@@ -128,8 +140,13 @@ func (h *AdminGinHandler) ListUsers(c *gin.Context) {
 	region := c.Query("region")
 	search := c.Query("search")
 	status := c.Query("status")
+	platform := c.Query("platform")
 	if status != "" && status != "all" && status != "active" && status != "inactive" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status"})
+		return
+	}
+	if platform != "" && platform != "all" && auth.NormalizePlatform(platform) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid platform"})
 		return
 	}
 
@@ -143,7 +160,7 @@ func (h *AdminGinHandler) ListUsers(c *gin.Context) {
 		offset = 0
 	}
 
-	users, total, err := h.userRepo.List(c.Request.Context(), role, region, search, status, limit, offset)
+	users, total, err := h.userRepo.List(c.Request.Context(), role, region, search, status, platform, limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch users"})
 		return
@@ -234,7 +251,8 @@ func (h *AdminGinHandler) UpdateUser(c *gin.Context) {
 	var req struct {
 		Name                string `json:"name" binding:"required"`
 		Phone               string `json:"phone"`
-		Region              string `json:"region"` // "pan-india" or "delhi-ncr"
+		Region              string `json:"region"`   // "pan-india" or "delhi-ncr"
+		Platform            string `json:"platform"` // "knotorious" or "knightout"
 		DailySearchLimit    int    `json:"daily_search_limit" binding:"required,min=1"`
 		DeviceLimit         int    `json:"device_limit"`
 		IsActive            bool   `json:"is_active"`
@@ -249,6 +267,10 @@ func (h *AdminGinHandler) UpdateUser(c *gin.Context) {
 	// Validate region if provided
 	if req.Region != "" && req.Region != "pan-india" && req.Region != "delhi-ncr" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "region must be either 'pan-india' or 'delhi-ncr'"})
+		return
+	}
+	if strings.TrimSpace(req.Platform) != "" && auth.NormalizePlatform(req.Platform) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "platform must be either 'knotorious' or 'knightout'"})
 		return
 	}
 
@@ -271,6 +293,9 @@ func (h *AdminGinHandler) UpdateUser(c *gin.Context) {
 	user.Phone = req.Phone
 	if req.Region != "" {
 		user.Region = req.Region
+	}
+	if p := auth.NormalizePlatform(req.Platform); p != "" {
+		user.Platform = p
 	}
 	user.DailySearchLimit = req.DailySearchLimit
 	if req.DeviceLimit > 0 {

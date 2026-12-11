@@ -21,6 +21,7 @@ export async function apiRequest<T = unknown>(
 
   const headers: HeadersInit = {
     "Content-Type": "application/json",
+    "X-Platform": "knotorious",
     ...fetchOptions.headers,
   };
 
@@ -39,16 +40,25 @@ export async function apiRequest<T = unknown>(
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
 
-    // SECURITY: Handle token expired - redirect to login
-    if (response.status === 401) {
+    // SECURITY: Handle token expired or platform mismatch - redirect to login
+    if (
+      response.status === 401 ||
+      (response.status === 403 && errorData.code === "PLATFORM_MISMATCH")
+    ) {
       const code = errorData.code;
-      if (code === "TOKEN_EXPIRED" || code === "TOKEN_MISSING" || code === "SESSION_REVOKED") {
+      if (
+        code === "TOKEN_EXPIRED" ||
+        code === "TOKEN_MISSING" ||
+        code === "SESSION_REVOKED" ||
+        code === "PLATFORM_MISMATCH"
+      ) {
         // Clear any stored data and redirect
         if (typeof window !== "undefined") {
           localStorage.removeItem("knotorious_token");
           localStorage.removeItem("knotorious_user");
-          // Redirect to login with message
-          window.location.href = "/login?session=expired";
+          if (!window.location.pathname.startsWith("/login")) {
+            window.location.href = "/login?session=expired";
+          }
         }
       }
     }

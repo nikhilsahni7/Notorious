@@ -14,9 +14,10 @@ var (
 )
 
 type Claims struct {
-	UserID uuid.UUID `json:"user_id"`
-	Email  string    `json:"email"`
-	Role   string    `json:"role"`
+	UserID   uuid.UUID `json:"user_id"`
+	Email    string    `json:"email"`
+	Role     string    `json:"role"`
+	Platform string    `json:"platform,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -33,10 +34,19 @@ func NewJWTManager(secretKey string, tokenDuration time.Duration) *JWTManager {
 }
 
 func (manager *JWTManager) Generate(userID uuid.UUID, email, role string) (string, error) {
+	return manager.GenerateForPlatform(userID, email, role, PlatformKnotorious)
+}
+
+func (manager *JWTManager) GenerateForPlatform(userID uuid.UUID, email, role, platform string) (string, error) {
+	normalized := NormalizePlatform(platform)
+	if normalized == "" {
+		normalized = PlatformKnotorious
+	}
 	claims := &Claims{
-		UserID: userID,
-		Email:  email,
-		Role:   role,
+		UserID:   userID,
+		Email:    email,
+		Role:     role,
+		Platform: normalized,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(manager.tokenDuration)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
