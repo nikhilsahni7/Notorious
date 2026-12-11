@@ -3,6 +3,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { adminService, User } from "@/services/admin.service";
 import {
+  ArrowUpDown,
   BarChart3,
   CheckSquare,
   ChevronLeft,
@@ -17,6 +18,7 @@ import {
   Plus,
   Power,
   RotateCcw,
+  Search,
   Smartphone,
   Square,
   Trash2,
@@ -483,100 +485,200 @@ export function UsersTab({ token }: UsersTabProps) {
         </Button>
       </div>
 
-      <div className="space-y-3">
-        <Input
-          placeholder="Search users by name, email, or phone..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="bg-[#2D1B4E]/80 border-gray-600/80 text-white placeholder:text-gray-500 focus-visible:ring-pink-500/30"
-        />
-
-        <div className="flex flex-wrap gap-2">
-          {(
-            [
-              {
-                key: "all" as const,
-                label: "All Users",
-                count: counts.all,
-                active: "bg-pink-500 text-white shadow-sm shadow-pink-500/25",
-              },
-              {
-                key: "pan-india" as const,
-                label: "Pan-India",
-                count: counts["pan-india"],
-                active: "bg-blue-500 text-white shadow-sm shadow-blue-500/25",
-              },
-              {
-                key: "delhi-ncr" as const,
-                label: "Delhi-NCR",
-                count: counts["delhi-ncr"],
-                active: "bg-emerald-500 text-white shadow-sm shadow-emerald-500/25",
-              },
-            ] as const
-          ).map((filter) => (
-            <button
-              key={filter.key}
-              type="button"
-              onClick={() => setRegionFilter(filter.key)}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors duration-150 ${
-                regionFilter === filter.key
-                  ? filter.active
-                  : "bg-[#2D1B4E]/80 text-gray-400 hover:bg-[#3D2B5E] hover:text-gray-200"
-              }`}
-            >
-              {filter.label}
-              <span
-                className={`ml-1.5 tabular-nums ${
-                  regionFilter === filter.key ? "text-white/80" : "text-gray-500"
-                }`}
+      <div className="rounded-xl border border-white/10 bg-[#22133B]/70 p-3.5 space-y-3">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
+            <Input
+              placeholder="Search users by name, email, or phone..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9 pr-8 bg-[#140A24]/80 border-white/10 text-white placeholder:text-gray-500 focus-visible:ring-pink-500/30"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:bg-white/10 hover:text-white"
               >
-                ({filter.count})
-              </span>
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2" aria-label="Filter users by account status">
-          <span className="mr-1 text-sm text-gray-400">Status:</span>
-          {(["all", "active", "inactive"] as const).map((status) => (
-            <button key={status} type="button" aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)} className={`rounded-lg px-3 py-1.5 text-sm capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/40 ${statusFilter === status ? "bg-pink-500 text-white" : "bg-[#2D1B4E]/80 text-gray-300 hover:bg-[#3D2B5E]"}`}>
-              {status === "all" ? "All statuses" : status}
-            </button>
-          ))}
-          <span className="ml-3 mr-1 text-sm text-gray-400">Platform:</span>
-          {(["all", "knotorious", "knightout"] as const).map((plat) => (
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
             <button
-              key={plat}
               type="button"
-              aria-pressed={platformFilter === plat}
-              onClick={() => setPlatformFilter(plat)}
-              className={`rounded-lg px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/40 ${
-                platformFilter === plat
-                  ? plat === "knightout"
-                    ? "bg-amber-500 text-black font-medium"
-                    : "bg-pink-500 text-white"
-                  : "bg-[#2D1B4E]/80 text-gray-300 hover:bg-[#3D2B5E]"
+              aria-pressed={knightOutFirst}
+              onClick={() => setKnightOutFirst((prev) => !prev)}
+              title="Sort Knight Out users above Knotorious users"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50 ${
+                knightOutFirst
+                  ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50"
+                  : "border border-white/10 bg-[#140A24]/80 text-gray-300 hover:border-white/20 hover:text-white"
               }`}
             >
-              {plat === "all"
-                ? "All platforms"
-                : plat === "knightout"
-                ? "Knight Out"
-                : "Knotorious"}
+              <ArrowUpDown className="h-3.5 w-3.5" />
+              {knightOutFirst ? "Knight Out First: On" : "Knight Out First"}
             </button>
-          ))}
-          <button
-            type="button"
-            aria-pressed={knightOutFirst}
-            onClick={() => setKnightOutFirst((prev) => !prev)}
-            title="Pin Knight Out users to the top of the list"
-            className={`ml-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50 ${
-              knightOutFirst
-                ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/60"
-                : "bg-[#2D1B4E]/80 text-gray-300 hover:bg-[#3D2B5E]"
-            }`}
-          >
-            {knightOutFirst ? "★ Knight Out on Top" : "Knight Out on Top"}
-          </button>
+
+            {(regionFilter !== "all" ||
+              statusFilter !== "all" ||
+              platformFilter !== "all" ||
+              knightOutFirst ||
+              searchQuery.trim() !== "") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRegionFilter("all");
+                  setStatusFilter("all");
+                  setPlatformFilter("all");
+                  setKnightOutFirst(false);
+                  setSearchQuery("");
+                }}
+                className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-gray-400 transition-colors hover:bg-white/5 hover:text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-white/[0.06] pt-3">
+          <div className="flex items-center gap-2" role="group" aria-label="Filter users by region">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+              Region
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-white/[0.07] bg-[#140A24]/90 p-0.5">
+              {(
+                [
+                  {
+                    key: "all" as const,
+                    label: "All",
+                    count: counts.all,
+                    active: "bg-white/12 text-white shadow-sm",
+                  },
+                  {
+                    key: "pan-india" as const,
+                    label: "Pan-India",
+                    count: counts["pan-india"],
+                    active: "bg-blue-500/25 text-blue-200 ring-1 ring-blue-400/40",
+                  },
+                  {
+                    key: "delhi-ncr" as const,
+                    label: "Delhi-NCR",
+                    count: counts["delhi-ncr"],
+                    active: "bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/40",
+                  },
+                ] as const
+              ).map((filter) => (
+                <button
+                  key={filter.key}
+                  type="button"
+                  aria-pressed={regionFilter === filter.key}
+                  onClick={() => setRegionFilter(filter.key)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
+                    regionFilter === filter.key
+                      ? filter.active
+                      : "text-gray-400 hover:text-gray-200"
+                  }`}
+                >
+                  {filter.label}
+                  <span
+                    className={`ml-1 tabular-nums ${
+                      regionFilter === filter.key ? "opacity-80" : "text-gray-500"
+                    }`}
+                  >
+                    {filter.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2" role="group" aria-label="Filter users by account status">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+              Status
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-white/[0.07] bg-[#140A24]/90 p-0.5">
+              {(
+                [
+                  {
+                    key: "all" as const,
+                    label: "All",
+                    active: "bg-white/12 text-white shadow-sm",
+                  },
+                  {
+                    key: "active" as const,
+                    label: "Active",
+                    active: "bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/40",
+                  },
+                  {
+                    key: "inactive" as const,
+                    label: "Inactive",
+                    active: "bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/40",
+                  },
+                ] as const
+              ).map((status) => (
+                <button
+                  key={status.key}
+                  type="button"
+                  aria-pressed={statusFilter === status.key}
+                  onClick={() => setStatusFilter(status.key)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
+                    statusFilter === status.key
+                      ? status.active
+                      : "text-gray-400 hover:text-gray-200"
+                  }`}
+                >
+                  {status.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2" role="group" aria-label="Filter users by platform">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+              Platform
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-white/[0.07] bg-[#140A24]/90 p-0.5">
+              {(
+                [
+                  {
+                    key: "all" as const,
+                    label: "All",
+                    active: "bg-white/12 text-white shadow-sm",
+                  },
+                  {
+                    key: "knotorious" as const,
+                    label: "Knotorious",
+                    active: "bg-pink-500/25 text-pink-200 ring-1 ring-pink-400/40",
+                  },
+                  {
+                    key: "knightout" as const,
+                    label: "Knight Out",
+                    active: "bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50",
+                  },
+                ] as const
+              ).map((plat) => (
+                <button
+                  key={plat.key}
+                  type="button"
+                  aria-pressed={platformFilter === plat.key}
+                  onClick={() => setPlatformFilter(plat.key)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
+                    platformFilter === plat.key
+                      ? plat.active
+                      : "text-gray-400 hover:text-gray-200"
+                  }`}
+                >
+                  {plat.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
