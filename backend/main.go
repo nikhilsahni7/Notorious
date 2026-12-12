@@ -217,6 +217,7 @@ func main() {
 			adminRoutes.POST("/users/:id/change-password", adminHandler.ChangeUserPassword)
 			adminRoutes.GET("/users/:id/eod-report", adminHandler.GenerateUserEOD) // NEW: Generate EOD for user
 			adminRoutes.POST("/users/bulk-update", adminHandler.BulkUpdateUsers)   // Bulk update user status
+			adminRoutes.POST("/users/bulk-delete", adminHandler.BulkDeleteUsers)   // Bulk delete non-admin users
 
 			// User requests
 			adminRoutes.GET("/user-requests", adminHandler.ListUserRequests)

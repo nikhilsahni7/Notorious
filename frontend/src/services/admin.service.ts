@@ -375,6 +375,18 @@ export const adminService = {
     });
   },
 
+  // Bulk delete non-admin users in a single request
+  bulkDeleteUsers: async (
+    userIds: string[],
+    token: string
+  ): Promise<{ message: string; deleted: number }> => {
+    return apiRequest("/api/admin/users/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ user_ids: userIds }),
+      token,
+    });
+  },
+
   // Toggle single user status (convenience method)
   toggleUserStatus: async (
     userId: string,

@@ -407,14 +407,15 @@ export function UsersTab({ token }: UsersTabProps) {
 
     setBulkUpdating(true);
     try {
-      await Promise.all(
-        deletable.map((user) => adminService.deleteUser(user.id, token))
+      await adminService.bulkDeleteUsers(
+        deletable.map((user) => user.id),
+        token
       );
       clearSelection();
       reloadCurrentPage();
     } catch (error) {
       console.error("Failed to bulk delete users:", error);
-      alert("Failed to delete some selected users");
+      alert("Failed to delete selected users");
     } finally {
       setBulkUpdating(false);
     }

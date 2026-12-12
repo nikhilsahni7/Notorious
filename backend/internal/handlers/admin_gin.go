@@ -371,6 +371,39 @@ func (h *AdminGinHandler) BulkUpdateUsers(c *gin.Context) {
 	})
 }
 
+// BulkDeleteUsers deletes multiple non-admin users in a single request
+func (h *AdminGinHandler) BulkDeleteUsers(c *gin.Context) {
+	var req struct {
+		UserIDs []string `json:"user_ids" binding:"required,min=1"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	userIDs := make([]uuid.UUID, 0, len(req.UserIDs))
+	for _, idStr := range req.UserIDs {
+		id, err := uuid.Parse(idStr)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("invalid user ID: %s", idStr)})
+			return
+		}
+		userIDs = append(userIDs, id)
+	}
+
+	deleted, err := h.userRepo.BulkDelete(c.Request.Context(), userIDs)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete users"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": fmt.Sprintf("Successfully deleted %d users", deleted),
+		"deleted": deleted,
+	})
+}
+
 func (h *AdminGinHandler) ListUserRequests(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))

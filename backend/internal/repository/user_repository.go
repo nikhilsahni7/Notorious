@@ -495,6 +495,19 @@ func (r *UserRepository) BulkUpdateStatus(ctx context.Context, userIDs []uuid.UU
 	return result.RowsAffected(), nil
 }
 
+// BulkDelete deletes multiple non-admin users in a single statement.
+func (r *UserRepository) BulkDelete(ctx context.Context, userIDs []uuid.UUID) (int64, error) {
+	query := `
+		DELETE FROM users
+		WHERE id = ANY($1) AND role != 'admin'
+	`
+	result, err := r.db.Pool.Exec(ctx, query, userIDs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 func (r *UserRepository) CountTotal(ctx context.Context) (int, error) {
 	var count int
 	query := `SELECT COUNT(*) FROM users`
